@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FlashCopier 1.1 — Help, Options &amp; Privacy</title>
+<style>
+  :root { --bg:#f5f7fb; --card:#ffffff; --fg:#18212f; --muted:#5a687c; --border:#dce3ee; --accent:#0078d4; --green:#10b981; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#121720; --card:#1b2230; --fg:#eef3fb; --muted:#9aa8bd; --border:#2b364a; --accent:#38bdf8; --green:#34d399; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:"Segoe UI Variable","Segoe UI",sans-serif; background:var(--bg); color:var(--fg); line-height:1.6; }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 28px 20px 60px; }
+  header { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:22px 26px; margin-bottom:20px; }
+  header h1 { margin:0 0 6px; font-size:26px; }
+  header p { margin:0; color:var(--muted); }
+  .badge { display:inline-block; background:var(--accent); color:#fff; font-size:12px; font-weight:700; padding:2px 9px; border-radius:999px; margin-left:8px; vertical-align:middle; }
+  section { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px 24px; margin-bottom:16px; }
+  h2 { margin:0 0 12px; font-size:18px; border-bottom:1px solid var(--border); padding-bottom:8px; }
+  table { width:100%; border-collapse:collapse; margin-top:8px; font-size:14px; }
+  th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; width:28%; }
+  code { background:rgba(128,128,128,.14); padding:2px 6px; border-radius:5px; font-size:13px; }
+  .pill-ok { color:var(--green); font-weight:700; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>FlashCopier <span class="badge">v1.1</span></h1>
+    <p>Simple yet powerful file copy &amp; move handler by WagMak</p>
+  </header>
+
+  <section>
+    <h2>Quick Start &amp; System Tray</h2>
+    <ul>
+      <li><strong>Double-click the tray icon</strong> (or toggle <strong>Active</strong> in <code>FlashCopier_config</code>) to switch capture between <strong>Active (colored)</strong> and <strong>Disabled (gray)</strong>.</li>
+      <li><strong>Right-click the tray icon</strong> for quick access to <code>Active</code>, <code>Active Transfers (N) ▸</code> (click any running/paused transfer to focus its tab, or Pause/Cancel All), <code>New Copy...</code>, <code>New Move...</code>, <code>Configuration...</code>, <code>Help &amp; Privacy</code>, <code>About</code>, and <code>Exit</code>.</li>
+      <li><strong>New Copy / New Move</strong>: Opens a clean Waiting window — drop files directly onto it and FlashCopier immediately opens the destination folder picker and starts the transfer.</li>
+      <li><strong>Tabbed Multi-Copy</strong>: Simultaneous transfers open as tabs inside one Copy Window (right-click any tab to separate it into its own window). Finished tabs close cleanly and show a 3-second Finish notification.</li>
+      <li><strong>Compact by default</strong>: Copy windows start folded for a clean desktop; click <strong>Unfold</strong> anytime to inspect <code>Copy list</code>, <code>Files log</code>, or <code>Options</code>.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Configuration Reference (<code>FlashCopier_config</code>)</h2>
+    <table>
+      <tr><th>Top Tab Controls</th><td><strong>Active</strong> toggles live Explorer capture immediately; <strong>Exit App</strong> quits FlashCopier completely; <strong>Hide to Tray</strong> closes Configuration while keeping FlashCopier active in the background.</td></tr>
+      <tr><th>General — Language</th><td>Switch interface language live (including English &amp; Arabic RTL) without restarting.</td></tr>
+      <tr><th>General — Startup</th><td>Start FlashCopier in the system tray when Windows boots, and activate Explorer Ctrl+C / Ctrl+V &amp; right-drag capture automatically.</td></tr>
+      <tr><th>Appearance — Themes &amp; Accent</th><td>4 distinct architectural themes: <strong>System</strong> (native Windows Fluent 2 + live accent), <strong>Classic 3D</strong> (0px Win2000 3D bevels), <strong>Modern rounded</strong> (deep active topbar &amp; rounded cards), and <strong>MacOS</strong> (frosted surfaces, traffic-light dots &amp; capsule pills). Includes Bright, Dark, and Follow System modes, custom <strong>Progress Bar Colors</strong>, and a 1-click / custom <strong>Accent Color</strong> selector with automatic text contrast.</td></tr>
+      <tr><th>Appearance — Finish Popup &amp; Sound</th><td>Shows a non-blocking 3-second bottom-right notification when transfers complete (or finish with errors). Optional Finish sound toggle sits right on the Copy Window (OFF by default).</td></tr>
+      <tr><th>Behavior — Move Confirmation</th><td>Default: <strong>Confirm cross-drive / network Moves only</strong> (same-drive instant moves stay seamless). Popup lets you Cancel, Change to Copy, or Move, with an option to remember your choice.</td></tr>
+      <tr><th>Behavior — Bad HDD/SSD Recovery</th><td>Toggle directly on the Copy Window when rescuing files from old/failing drives. Switches to 4 KB sector retries and zero-fills unreadable blocks to salvage the rest of the file. <strong>Safety rule:</strong> during a Move, the original source file is never deleted if bad sectors occurred.</td></tr>
+      <tr><th>Behavior — FAT32 / DST Sync</th><td>Enabled by default. Ignores FAT32's 2-second timestamp rounding and exact 1-hour Daylight Saving Time shifts so <em>Overwrite if different</em> skips already-copied identical files cleanly.</td></tr>
+      <tr><th>Advanced — Copy Buffer Size</th><td>RAM read/write chunk size (default Auto / 4 MB reusable buffer for high small-file, SSD, and network throughput).</td></tr>
+      <tr><th>Advanced — Max Error Retries</th><td>Number of automatic retries (1–10, default 2) when <em>Always retry</em> is active. Values above 5 display a warning against long stalls.</td></tr>
+      <tr><th>Advanced — UI Refresh (ms)</th><td>Progress bar repaint interval (default 100 ms).</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>Privacy Statement</h2>
+    <p><span class="pill-ok">✓ 100% Offline &amp; Private</span></p>
+    <ul>
+      <li>FlashCopier makes <strong>zero external internet connections</strong>, collects <strong>no telemetry, analytics, or crash reports</strong>, and never transmits file names or user data anywhere.</li>
+      <li>Local IPC sockets (<code>127.0.0.1:47224</code> and <code>127.0.0.1:47225</code>) bind strictly to localhost with random per-machine authentication tokens.</li>
+      <li>All settings are stored locally in <code>%APPDATA%\FlashCopier\flashcopier.ini</code> and removed cleanly on uninstall.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Credits &amp; Open-Source Licenses</h2>
+    <ul>
+      <li><strong>FlashCopier 1.1</strong> by <strong>WagMak</strong> — released as free and open-source software under the <strong>GNU General Public License v3 (GPLv3)</strong>.</li>
+      <li><strong>PySide6 / Qt 6</strong>: Used under the GNU Lesser General Public License v3 (<strong>LGPLv3</strong>). Dynamically linked Qt DLLs are included alongside the application.</li>
+      <li><strong>SC2ShellExt / SC2ShellExt64</strong>: Explorer drag-and-drop shell extension, licensed under <strong>GPLv2</strong>.</li>
+    </ul>
+  </section>
+</div>
+</body>
+</html>

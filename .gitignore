@@ -1,0 +1,29 @@
+# Compiled outputs & staging
+build/
+dist/
+*.dist/
+*.build/
+*.onefile-build/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local runtime state & logs
+*.ini
+*.scl
+*.token
+*.log
+errorlog.txt
+fileslog.txt
+FlashCopier_log_*.txt
+
+# Internal scratch / dev notes
+PROJECT_REQUESTS_STATUS.txt
+
+# Editor / OS metadata
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
