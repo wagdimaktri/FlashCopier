@@ -63,7 +63,7 @@ FlashCopier/
 ├── qt_dialogs.py        # 4-tab Configuration panel, Collision/Error/Move dialogs, 3s FinishToast & About
 ├── qt_theme.py          # Multi-soul QSS generator & adaptive native/frameless window shell
 ├── qt_widgets.py        # Custom HiDPI vector icons, theme-matched progress bars & hover menus
-├── i18n.py              # Live localization strings (English, العربية RTL, Français)
+├── i18n.py              # Live localization strings (English & العربية RTL)
 ├── help.html            # Bundled offline Help, Options & Privacy reference
 ├── build_nuitka.ps1     # Single-binary Nuitka standalone + Inno Setup 6 build script
 ├── installer.iss        # Inno Setup 6 LZMA2/ultra64 installer with zero-error locked-DLL rotation

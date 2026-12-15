@@ -1135,7 +1135,7 @@ class CopyTaskPane(QWidget):
                 toast.show()
 
             if self.host.on_finish_action:
-                self.host.on_finish_action(self.host, end_act, cmd, app_path)
+                self.host.on_finish_action(self, end_act, cmd, app_path)
             else:
                 if end_act == "run_cmd" and cmd:
                     try:
@@ -1215,7 +1215,7 @@ class CopyWindow(FramelessWindow):
         dest_dir: Path | None,
         config: AppConfig,
         on_close_callback: Callable[["CopyWindow"], None] | None = None,
-        on_finish_action: Callable[["CopyWindow", CopyEndAction, str, str], None] | None = None,
+        on_finish_action: Callable[["CopyTaskPane", CopyEndAction, str, str], None] | None = None,
         on_config_applied: Callable[[], None] | None = None,
         on_window_spawned: Callable[["CopyWindow"], None] | None = None,
         start_paused: bool = False,

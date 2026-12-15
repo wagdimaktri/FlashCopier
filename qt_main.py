@@ -539,7 +539,7 @@ class MainWindow(QWidget):
                 return
         self._on_exit()
 
-    def _handle_finish_action(self, win: CopyWindow, action: CopyEndAction, cmd: str, app_path: str) -> None:
+    def _handle_finish_action(self, pane: CopyTaskPane, action: CopyEndAction, cmd: str, app_path: str) -> None:
         if action == "start_paused":
             for w in list(self.tasks):
                 for p in w.all_panes():
@@ -552,7 +552,28 @@ class MainWindow(QWidget):
                             p.end_cb_top.blockSignals(False)
                         p._toggle_pause()
                         return
-        elif action == "close_app":
+            return
+
+        if action in ("close_app", "sleep", "shutdown_log"):
+            other_running = [
+                p
+                for w in list(self.tasks)
+                for p in w.all_panes()
+                if p is not pane and not p._waiting_mode and not p.engine.is_finished
+            ]
+            if other_running:
+                # Defer system/app shutdown until the remaining active tab(s) finish
+                nxt = other_running[-1]
+                if nxt.engine.copy_end_action in ("close", "keep_open", "keep_open_on_error"):
+                    nxt.engine.copy_end_action = action
+                    lbl = dict(nxt._end_map).get(action)
+                    if lbl:
+                        nxt.end_cb_top.blockSignals(True)
+                        nxt.end_cb_top.setCurrentText(lbl)
+                        nxt.end_cb_top.blockSignals(False)
+                return
+
+        if action == "close_app":
             QTimer.singleShot(500, self._on_exit)
         elif action == "sleep":
             if os.name == "nt":
@@ -565,7 +586,7 @@ class MainWindow(QWidget):
             log_dir = Path(base) / APP_NAME / "logs"
             log_dir.mkdir(parents=True, exist_ok=True)
             log_path = log_dir / f"transfer_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
-            win.engine.write_transfer_log(log_path)
+            pane.engine.write_transfer_log(log_path)
             dlg = ShutdownCountdownDialog(None, log_path, seconds=15, config=self.config_obj)
             if dlg.exec() and dlg.confirmed and os.name == "nt":
                 try:

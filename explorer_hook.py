@@ -1,4 +1,4 @@
-"""Windows Explorer Copy/Cut + Paste (Ctrl+V) interceptor for WagMakCopier 22."""
+"""Windows Explorer Copy/Cut + Paste (Ctrl+V) interceptor for FlashCopier 1.1."""
 
 from __future__ import annotations
 
@@ -36,20 +36,8 @@ class KBDLLHOOKSTRUCT(ctypes.Structure):
 
 
 def _hook_log(msg: str) -> None:
-    try:
-        base = os.environ.get("LOCALAPPDATA") or os.environ.get("TEMP") or ""
-        if not base:
-            return
-        log_dir = Path(base) / "WagMakCopier"
-        log_dir.mkdir(parents=True, exist_ok=True)
-        log_file = log_dir / "hook.log"
-        if log_file.exists() and log_file.stat().st_size > 65536:
-            log_file.write_text("", encoding="utf-8")
-        ts = time.strftime("%H:%M:%S")
-        with open(log_file, "a", encoding="utf-8") as f:
-            f.write(f"[{ts}] {msg}\n")
-    except Exception:
-        pass
+    """No-op in production: never log user paths or clipboard file names to disk."""
+    _ = msg
 
 
 def get_process_name_by_hwnd(hwnd: int) -> str:

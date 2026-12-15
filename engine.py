@@ -447,9 +447,21 @@ class CopyEngine:
             elif src.is_dir():
                 base_dest = dest_dir / src.name
                 try:
-                    same_dir = base_dest.resolve() == src.resolve()
+                    src_res = src.resolve()
+                    dst_res = base_dest.resolve()
+                    same_dir = dst_res == src_res
+                    is_sub = (not same_dir) and dst_res.is_relative_to(src_res)
                 except OSError:
                     same_dir = str(base_dest).lower() == str(src).lower()
+                    src_low = str(src).lower().rstrip("\\/") + "\\"
+                    is_sub = (not same_dir) and str(base_dest).lower().startswith(src_low)
+                if is_sub:
+                    self._log_error(
+                        self.mode.capitalize(),
+                        str(src),
+                        f"Cannot {self.mode} a folder into its own subfolder ({base_dest})",
+                    )
+                    continue
                 if same_dir:
                     if self.mode == "move":
                         continue
@@ -461,7 +473,10 @@ class CopyEngine:
                     base_dest = cand
                 else:
                     self._source_dirs_to_cleanup.append(src)
-                for root, dirs, files in os.walk(src):
+                for root, dirs, files in os.walk(
+                    src,
+                    onerror=lambda e: self._log_error("Listing", getattr(e, "filename", None) or str(src), str(e)),
+                ):
                     if self._cancel_event.is_set():
                         break
                     root_p = Path(root)
@@ -771,6 +786,8 @@ class CopyEngine:
                             os.unlink(item.source)
                     item.status = "done"
                     return "done"
+                if status == "skipped":
+                    item.status = "skipped"
                 return status
 
             except OSError as exc:
@@ -980,11 +997,19 @@ class CopyEngine:
                 return "skipped"
 
             want = min(block_size, total_size - pos) if total_size > 0 else block_size
+            read_ok = False
+            n = 0
             try:
                 f_src.seek(pos)
                 n = f_src.readinto(block_mv[:want])
+                read_ok = True
+            except OSError:
+                read_ok = False
+
+            if read_ok:
                 if not n:
                     break
+                f_dst.seek(pos)
                 self._write_all(f_dst, block_mv[:n])
                 pos += n
                 now = time.monotonic()
@@ -992,8 +1017,8 @@ class CopyEngine:
                     self.stats.current_file_bytes = pos
                     self.stats.total_bytes_copied += n
                     self._update_speed_locked(now, n)
-            except OSError:
-                # Drop to 4 KB sector-aligned salvage over this damaged block
+            else:
+                # Drop to 4 KB sector-aligned salvage over this damaged source block
                 end_pos = min(pos + want, total_size) if total_size > 0 else pos + want
                 while pos < end_pos:
                     self._pause_event.wait()
@@ -1014,6 +1039,7 @@ class CopyEngine:
                                 break
                         except OSError as e:
                             last_exc = e
+                    f_dst.seek(pos)
                     if sec_read > 0:
                         self._write_all(f_dst, sec_mv[:sec_read])
                         step = sec_read

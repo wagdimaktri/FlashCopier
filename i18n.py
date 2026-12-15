@@ -1,4 +1,4 @@
-"""Complete Localization Strings for FlashCopier 1.1 (English, العربية, Français)."""
+"""Complete Localization Strings for FlashCopier 1.1 (English & العربية)."""
 
 from __future__ import annotations
 
@@ -592,40 +592,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "cfg_proc_gb": "العمليات المشمولة بالتقاط الأوامر (Shell)",
         "cfg_add": "إضافة",
         "cfg_remove": "إزالة",
-    },
-    "Français": {
-        "app_title": "FlashCopier",
-        "copy_manager_title": "FlashCopier 1.1 — Gestionnaire de copie",
-        "capture_active": "Actif",
-        "capture_paused": "Désactivé",
-        "hide_to_tray": "Réduire dans la barre",
-        "open_queue": "Ouvrir",
-        "new_copy": "Copie...",
-        "new_move": "Déplacement...",
-        "active_tasks": "Liste des tâches",
-        "cancel_selected": "Annuler",
-        "cancel_all": "Annuler tout",
-        "config": "Configuration",
-        "about": "À propos",
-        "help_privacy": "Aide & Confidentialité",
-        "exit": "Quitter",
-        "exit_app": "Quitter",
-        "ok": "OK",
-        "apply": "Appliquer",
-        "save_settings": "Enregistrer",
-        "btn_pause": "Pause",
-        "btn_resume": "Reprendre",
-        "btn_skip": "Ignorer",
-        "btn_cancel": "Annuler",
-        "btn_unfold": "Déplier",
-        "btn_fold": "Replier",
-        "cfg_accent_gb": "Couleur d'accentuation",
-        "cfg_accent_auto": "Par défaut",
-        "cfg_accent_custom": "Personnalisé...",
-        "tray_active_transfers": "Transferts actifs ({n})",
-        "tray_no_transfers": "Aucun transfert actif",
-        "tray_pause_all": "Tout suspendre / reprendre",
-        "exit_confirm_active": "Des transferts sont en cours.\nTout arrêter et quitter FlashCopier ?",
     },
 }
 
