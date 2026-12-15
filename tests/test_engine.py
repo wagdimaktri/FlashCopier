@@ -685,6 +685,78 @@ class TestFlashCopierFeatures(unittest.TestCase):
             self.assertEqual(eng.stats.state, "done")
             self.assertEqual(len(list((d_dir / "src").glob("*.bin"))), 40)
 
+    def test_bad_disk_dest_write_error_does_not_duplicate_or_delete_source(self) -> None:
+        """Destination write failures during Bad Disk Recovery must NOT trigger 4 KB duplicate append or delete Move source."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "important.bin"
+            dst = root / "dst"
+            dst.mkdir()
+            src.write_bytes(b"ABCDEFGH")
+
+            cfg = AppConfig(
+                bad_disk_recovery=True,
+                default_error_policy="skip",
+                fast_free_space_check=False,
+            )
+            eng = CopyEngine("move", [src], dst, cfg)
+            calls = [0]
+            orig_write_all = eng._write_all
+
+            def injected_write_all(f_dst, view):
+                calls[0] += 1
+                if calls[0] == 1:
+                    f_dst.write(view[:2])
+                    raise OSError("[Errno 28] No space left on device")
+                return orig_write_all(f_dst, view)
+
+            eng._write_all = injected_write_all  # type: ignore[method-assign]
+            eng.start()
+            eng.wait(timeout=10)
+
+            self.assertEqual(eng.stats.state, "done_errors")
+            self.assertEqual(eng.items[0].status, "error")
+            # Move source MUST remain intact when destination write failed!
+            self.assertTrue(src.exists())
+            self.assertEqual(src.read_bytes(), b"ABCDEFGH")
+
+    def test_move_or_copy_folder_into_own_subfolder_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = root / "Project"
+            sub = parent / "Sub"
+            sub.mkdir(parents=True)
+            f = parent / "doc.txt"
+            f.write_text("SAFE", encoding="utf-8")
+
+            cfg = AppConfig(fast_free_space_check=False)
+            eng = CopyEngine("move", [parent], sub, cfg)
+            eng.start()
+            eng.wait(timeout=10)
+
+            self.assertEqual(eng.stats.state, "done_errors")
+            self.assertTrue(f.exists())
+            self.assertFalse((sub / "Project").exists())
+
+    def test_languages_complete_and_no_hook_log_written(self) -> None:
+        from explorer_hook import _hook_log
+        from i18n import TRANSLATIONS
+
+        self.assertEqual(set(TRANSLATIONS.keys()), {"English", "العربية"})
+        self.assertEqual(set(TRANSLATIONS["English"].keys()), set(TRANSLATIONS["العربية"].keys()))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old_la = os.environ.get("LOCALAPPDATA")
+            os.environ["LOCALAPPDATA"] = tmp
+            try:
+                _hook_log("test paste path C:\\Secret")
+                self.assertFalse((Path(tmp) / "WagMakCopier" / "hook.log").exists())
+            finally:
+                if old_la is None:
+                    os.environ.pop("LOCALAPPDATA", None)
+                else:
+                    os.environ["LOCALAPPDATA"] = old_la
+
 
 if __name__ == "__main__":
     unittest.main()
