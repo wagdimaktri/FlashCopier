@@ -185,11 +185,11 @@ class TestCopyEngine(unittest.TestCase):
 
 class TestServiceIPCAndHooks(unittest.TestCase):
     def test_service_ipc_copy_and_collision(self) -> None:
-        port = 47402
-        core = ServiceCore(host="127.0.0.1", port=port)
+        pipe_name = rf"\\.\pipe\FlashCopierTest_{os.getpid()}"
+        core = ServiceCore(pipe_name=pipe_name)
         core.start()
         try:
-            client = ServiceClient(host="127.0.0.1", port=port)
+            client = ServiceClient(pipe_name=pipe_name)
             self.assertTrue(client.is_available())
 
             with tempfile.TemporaryDirectory() as tmp:
@@ -411,10 +411,11 @@ class TestServiceIPCAndHooks(unittest.TestCase):
                 (src / f"r{i}.txt").write_text(f"remote-new-{i}", encoding="utf-8")
                 (dst / f"r{i}.txt").write_text(f"old-{i}", encoding="utf-8")
 
-            srv = ServiceCore(host="127.0.0.1", port=47329)
+            pipe_name = rf"\\.\pipe\FlashCopierTestRemote_{os.getpid()}"
+            srv = ServiceCore(pipe_name=pipe_name)
             srv.start()
             try:
-                client = ServiceClient(host="127.0.0.1", port=47329)
+                client = ServiceClient(pipe_name=pipe_name)
                 prompts: list[str] = []
 
                 def on_col(item, dest_p):
@@ -756,6 +757,68 @@ class TestFlashCopierFeatures(unittest.TestCase):
                     os.environ.pop("LOCALAPPDATA", None)
                 else:
                     os.environ["LOCALAPPDATA"] = old_la
+
+
+class TestNamedPipesAndUpdater(unittest.TestCase):
+    def test_named_pipe_roundtrip_and_unauthorized_rejection(self) -> None:
+        if os.name != "nt":
+            return
+        from win_ipc import NamedPipeServer, named_pipe_request
+
+        pipe_name = rf"\\.\pipe\FlashCopierUnitPipe_{os.getpid()}"
+        srv = NamedPipeServer(
+            pipe_name,
+            lambda req: {"ok": True, "echo": req.get("msg")} if req.get("token") == "good" else {"ok": False, "error": "unauthorized"},
+            allow_authenticated_users=False,
+        )
+        srv.start()
+        try:
+            time.sleep(0.05)
+            ok_resp = named_pipe_request(pipe_name, {"token": "good", "msg": "hi"}, timeout=2.0)
+            self.assertTrue(ok_resp["ok"])
+            self.assertEqual(ok_resp["echo"], "hi")
+
+            bad_resp = named_pipe_request(pipe_name, {"token": "wrong", "msg": "hi"}, timeout=2.0)
+            self.assertFalse(bad_resp["ok"])
+            self.assertEqual(bad_resp["error"], "unauthorized")
+        finally:
+            srv.stop()
+
+    def test_updater_version_and_asset_selection(self) -> None:
+        import json
+        from updater import check_for_updates, is_newer_version, parse_version, select_windows_installer_asset
+
+        self.assertEqual(parse_version("v1.1"), (1, 1))
+        self.assertEqual(parse_version("1.2.0"), (1, 2, 0))
+        self.assertTrue(is_newer_version("1.2", "1.1"))
+        self.assertTrue(is_newer_version("v1.1.1", "1.1"))
+        self.assertFalse(is_newer_version("1.1", "1.1"))
+        self.assertFalse(is_newer_version("1.0.9", "1.1"))
+
+        assets = [
+            {"name": "source.zip", "browser_download_url": "https://example.com/source.zip", "size": 100},
+            {"name": "FlashCopier_1.2_x86.exe", "browser_download_url": "https://example.com/x86.exe", "size": 200},
+            {"name": "FlashCopier_1.2_Windows_x64_Setup.exe", "browser_download_url": "https://example.com/x64.exe", "size": 300},
+        ]
+        picked = select_windows_installer_asset(assets)
+        self.assertIsNotNone(picked)
+        assert picked is not None
+        self.assertEqual(picked["name"], "FlashCopier_1.2_Windows_x64_Setup.exe")
+
+        fake_release = json.dumps(
+            {
+                "tag_name": "v1.2",
+                "html_url": "https://github.com/wagdimaktri/FlashCopier/releases/tag/v1.2",
+                "body": "Bug fixes",
+                "assets": assets,
+            }
+        ).encode("utf-8")
+
+        with patch("updater.http_get_bytes", return_value=fake_release):
+            info = check_for_updates("1.1")
+        self.assertTrue(info.is_update_available)
+        self.assertEqual(info.latest_version, "1.2")
+        self.assertEqual(info.asset_name, "FlashCopier_1.2_Windows_x64_Setup.exe")
 
 
 if __name__ == "__main__":
