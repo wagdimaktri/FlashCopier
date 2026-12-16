@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import ctypes
-import json
 import os
 import secrets
-import socket
 import subprocess
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -35,10 +34,13 @@ from qt_dialogs import (
     ConfigDialog,
     MoveConfirmDialog,
     ShutdownCountdownDialog,
+    UpdateCheckDialog,
     open_help_page,
     show_themed_message,
 )
-from sc2_api_server import SC2ApiServer
+from sc2_api_server import SC2ApiServer, get_win_username
+from updater import UpdateInfo, check_for_updates
+from win_ipc import NamedPipeServer, named_pipe_request
 from tray import (
     ID_ABOUT,
     ID_CANCEL_ALL,
@@ -54,7 +56,10 @@ from tray import (
     Win32TrayIcon,
 )
 
-UI_IPC_PORT = 47225
+def get_ui_pipe_name() -> str:
+    raw = get_win_username() if os.name == "nt" else os.environ.get("USER", "user")
+    safe = "".join(ch if (ch.isalnum() or ch in ("_", "-")) else "_" for ch in raw) or "user"
+    return rf"\\.\pipe\FlashCopierUI_IPC_{safe}"
 
 
 def _get_ui_token_path() -> Path:
@@ -78,20 +83,17 @@ def get_or_create_ui_token() -> str:
 def send_to_existing_instance(payload: dict[str, Any]) -> bool:
     try:
         tok = get_or_create_ui_token()
-        with socket.create_connection(("127.0.0.1", UI_IPC_PORT), timeout=1.0) as sock:
-            sock.sendall((json.dumps({"token": tok, **payload}) + "\n").encode("utf-8"))
-            line = sock.makefile("r", encoding="utf-8").readline()
-            if line and json.loads(line).get("ok"):
-                return True
+        resp = named_pipe_request(get_ui_pipe_name(), {"token": tok, **payload}, timeout=1.0)
+        return bool(resp.get("ok"))
     except Exception:
-        pass
-    return False
+        return False
 
 
 class _MainBridge(QObject):
     tray_cmd = Signal(int)
     ipc_cmd = Signal(object)
     task_req = Signal(str, object, object)
+    update_found = Signal(object)
 
 
 class MainWindow(QWidget):
@@ -108,7 +110,7 @@ class MainWindow(QWidget):
         self.tray: Win32TrayIcon | None = None
         self.paste_hook: ExplorerPasteInterceptor | None = None
         self.sc2_api: SC2ApiServer | None = None
-        self._ui_sock: socket.socket | None = None
+        self._ui_pipe: NamedPipeServer | None = None
         self._ui_token = get_or_create_ui_token()
         self._pending_cli_batches: dict[tuple[str, str], tuple[list[Path], QTimer]] = {}
         self._exiting = False
@@ -120,6 +122,7 @@ class MainWindow(QWidget):
             lambda m, s, d: self.launch_task(m, s, d),  # type: ignore[arg-type]
             Qt.ConnectionType.QueuedConnection,
         )
+        self._bridge.update_found.connect(self._on_auto_update_found, Qt.ConnectionType.QueuedConnection)
 
         apply_process_priority(config.process_priority)
         config.show_tray_icon = True
@@ -134,6 +137,7 @@ class MainWindow(QWidget):
 
         if not start_in_tray:
             QTimer.singleShot(80, self._open_config)
+        QTimer.singleShot(15000, self._maybe_auto_check_updates)
 
     def _toggle_active(self) -> bool:
         self.active = not self.active
@@ -220,43 +224,19 @@ class MainWindow(QWidget):
         self.sc2_api.start()
 
     def _start_ui_ipc_server(self) -> None:
-        try:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("127.0.0.1", UI_IPC_PORT))
-            sock.listen(8)
-            sock.settimeout(0.5)
-            self._ui_sock = sock
-        except OSError:
-            self._ui_sock = None
-            return
+        def _handle_ui_req(req: dict[str, Any]) -> dict[str, Any]:
+            if req.get("token") != self._ui_token:
+                return {"ok": False}
+            self._bridge.ipc_cmd.emit(req)
+            return {"ok": True}
 
-        def _loop() -> None:
-            while self._ui_sock is not None:
-                try:
-                    conn, _ = self._ui_sock.accept()
-                except socket.timeout:
-                    continue
-                except OSError:
-                    break
-                with conn:
-                    line = conn.makefile("r", encoding="utf-8", errors="replace").readline()
-                    if not line:
-                        continue
-                    try:
-                        req = json.loads(line)
-                        if req.get("token") != self._ui_token:
-                            conn.sendall(b'{"ok":false}\n')
-                            continue
-                        self._bridge.ipc_cmd.emit(req)
-                        conn.sendall(b'{"ok":true}\n')
-                    except Exception:
-                        try:
-                            conn.sendall(b'{"ok":false}\n')
-                        except OSError:
-                            pass
-
-        threading.Thread(target=_loop, daemon=True, name="FC_UI_IPC").start()
+        self._ui_pipe = NamedPipeServer(
+            get_ui_pipe_name(),
+            _handle_ui_req,
+            allow_authenticated_users=False,
+            thread_name="FC_UI_Pipe",
+        )
+        self._ui_pipe.start()
 
     def _handle_remote_ui_cmd(self, req: dict[str, Any]) -> None:
         cmd = req.get("cmd")
@@ -504,6 +484,7 @@ class MainWindow(QWidget):
                 is_active_fn=lambda: self.active,
                 on_toggle_active=self._toggle_active,
                 on_exit_app=self._request_exit_app,
+                has_active_transfers_fn=self._has_running_transfers,
             )
         self._config_dlg.sync_active_state(self.active)
         self._config_dlg.showNormal()
@@ -524,6 +505,35 @@ class MainWindow(QWidget):
             for w in self.tasks
             for p in w.all_panes()
         )
+
+    def _maybe_auto_check_updates(self) -> None:
+        if self._exiting or not self.config_obj.auto_check_updates:
+            return
+        if (time.time() - float(self.config_obj.last_update_check_ts or 0.0)) < 86400.0:
+            return
+
+        def _worker() -> None:
+            try:
+                info = check_for_updates(APP_VERSION)
+                self.config_obj.last_update_check_ts = time.time()
+                self.config_obj.save()
+                if info.is_update_available:
+                    self._bridge.update_found.emit(info)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True, name="FCAutoUpdateCheck").start()
+
+    def _on_auto_update_found(self, info: UpdateInfo) -> None:
+        if self._exiting or self._has_running_transfers():
+            return
+        parent = self._config_dlg if (self._config_dlg is not None and self._config_dlg.isVisible()) else None
+        UpdateCheckDialog(
+            parent,
+            self.config_obj,
+            prefetched_info=info,
+            has_active_transfers_fn=self._has_running_transfers,
+        ).exec()
 
     def _request_exit_app(self) -> None:
         if self._has_running_transfers():
@@ -612,12 +622,9 @@ class MainWindow(QWidget):
         if self._config_dlg is not None:
             self._config_dlg.close()
             self._config_dlg = None
-        if self._ui_sock is not None:
-            try:
-                self._ui_sock.close()
-            except OSError:
-                pass
-            self._ui_sock = None
+        if self._ui_pipe is not None:
+            self._ui_pipe.stop()
+            self._ui_pipe = None
         if self.paste_hook is not None:
             self.paste_hook.stop()
             self.paste_hook = None

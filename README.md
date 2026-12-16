@@ -2,11 +2,21 @@
 
 **Simple yet powerful file copy & move handler for Windows** — by **WagMak**.
 
+**[Download for Windows (x64)](https://github.com/wagdimaktri/FlashCopier/releases/latest)** · **[Live Showcase Website](https://wagdimaktri.github.io/FlashCopier/)** · **[All Releases](https://github.com/wagdimaktri/FlashCopier/releases)**
+
 <div dir="rtl" align="right">
 
 **أداة سريعة وآمنة لإدارة عمليات نسخ الملفات ونقلها على نظام Windows — تطوير WagMak**
 
 </div>
+
+---
+
+## FlashCopier in Pictures
+
+![FlashCopier 1.1 for Windows showing two transfer tabs and a copy queue](docs/assets/overview.png)
+
+[Transfer queue](docs/assets/queue.png) · [Copy options](docs/assets/options.png) · [Appearance](docs/assets/themes.png) · [الواجهة العربية](docs/assets/arabic.png)
 
 ---
 
@@ -41,7 +51,7 @@
   - **Force Unlock & Retry**: Identifies processes locking a file via the Windows Restart Manager API (`rstrtmgr.dll`) while protecting critical OS processes.
 - **4 Distinct Architectural Themes + Custom Accent Color**:
   - **`System`** (Windows 11 Fluent 2 monochrome chrome + live Windows accent), **`Classic 3D`** (authentic Win2000 0px 2px 3D bevels), **`Modern rounded`** (deep active topbar & concentric rounded cards), and **`MacOS`** (frosted neutral surfaces, traffic-light dots & capsule pills) — each supporting Follow System, Bright, and Dark modes, custom **Progress Bar Colors**, and a 1-click / custom **Accent Color** picker with automatic text contrast.
-- **100% Offline & Private**: Zero telemetry, zero analytics, and zero external internet connections.
+- **Zero-Telemetry Privacy & Built-In GitHub Updater**: Zero telemetry, zero analytics, and zero file-data collection. Local IPC runs exclusively over **Windows Named Pipes** (`\\.\pipe\FlashCopierService_IPC` & `\\.\pipe\FlashCopierUI_IPC_<user>`) with zero localhost TCP ports. Includes a built-in GitHub Releases updater under **Configuration → General → Updates** (automatic daily check or 1-click **Check for Updates**).
 
 ---
 
@@ -52,8 +62,10 @@ FlashCopier/
 ├── main.py              # CLI & desktop entrypoint (--tray, --config, --service, --copy, --move, --paste)
 ├── config.py            # INI configuration, 4-theme palettes, live Windows accent & auto-contrast helpers
 ├── engine.py            # Reusable-buffer copy/move engine, Bad HDD/SSD 4 KB recovery, FAT32/DST tolerance
-├── service.py           # Optional LocalSystem Windows Service (127.0.0.1 token-authenticated IPC)
+├── win_ipc.py           # Pure-ctypes Windows Named Pipes IPC server & client (LocalSystem ↔ User DACL)
+├── service.py           # Optional LocalSystem Windows Service (Named Pipe token-authenticated IPC)
 ├── ipc_client.py        # RemoteCopyAdapter bridging service transfers to the user-session UI
+├── updater.py           # Native WinHTTP GitHub Releases updater (version check & x64 installer download)
 ├── explorer_hook.py     # Win32 Explorer Ctrl+C / Ctrl+V paste interceptor
 ├── sc2_api_server.py    # Named shared-memory IPC server for Explorer right-drag shell menu
 ├── file_unlock.py       # Windows Restart Manager locking-process detector & safe unlocker
@@ -97,13 +109,13 @@ python -m unittest discover -s tests -v
 
 ## Building the Native Windows Installer
 
-Compiling `dist\FlashCopier_1.1_Setup.exe` requires [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`) and a C compiler for Nuitka (MinGW64 / MSVC — Nuitka downloads MinGW64 automatically if needed):
+Compiling `dist\FlashCopier_1.1_Windows_x64_Setup.exe` requires [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`) and a C compiler for Nuitka (MinGW64 / MSVC — Nuitka downloads MinGW64 automatically if needed):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build_nuitka.ps1
 ```
 
-This produces the standalone native `FlashCopier.exe` and compiles **`dist\FlashCopier_1.1_Setup.exe`** (~18 MB LZMA2/ultra64 solid installer).
+This produces the standalone native `FlashCopier.exe` and compiles **`dist\FlashCopier_1.1_Windows_x64_Setup.exe`** (~18 MB LZMA2/ultra64 solid installer).
 
 ---
 

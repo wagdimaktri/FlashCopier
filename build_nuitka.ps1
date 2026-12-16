@@ -87,7 +87,7 @@ try {
     & $iscc "$PSScriptRoot\installer.iss"
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
 
-    $setupExe = Join-Path $distDir "FlashCopier_1.1_Setup.exe"
+    $setupExe = Join-Path $distDir "FlashCopier_1.1_Windows_x64_Setup.exe"
     $sizeMB = [math]::Round((Get-Item $setupExe).Length / 1MB, 2)
     Write-Host "Build complete: $setupExe ($sizeMB MB)"
 } finally {

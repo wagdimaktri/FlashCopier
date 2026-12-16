@@ -13,6 +13,9 @@ from typing import Literal
 APP_NAME = "FlashCopier"
 APP_VERSION = "1.1"
 APP_PUBLISHER = "WagMak"
+APP_REPO_URL = "https://github.com/wagdimaktri/FlashCopier"
+APP_RELEASES_URL = "https://github.com/wagdimaktri/FlashCopier/releases"
+APP_ISSUES_URL = "https://github.com/wagdimaktri/FlashCopier/issues"
 
 CollisionPolicy = Literal[
     "ask",
@@ -173,6 +176,8 @@ class AppConfig:
 
     start_with_windows: bool = True
     activate_on_start: bool = True
+    auto_check_updates: bool = True
+    last_update_check_ts: float = 0.0
 
     show_tray_icon: bool = True
     minimize_to_tray: bool = True
@@ -254,6 +259,10 @@ class AppConfig:
         cp["Startup"] = {
             "start_with_windows": str(self.start_with_windows),
             "activate_on_start": str(self.activate_on_start),
+        }
+        cp["Updates"] = {
+            "auto_check_updates": str(self.auto_check_updates),
+            "last_update_check_ts": str(self.last_update_check_ts),
         }
         cp["UI"] = {
             "show_tray_icon": str(self.show_tray_icon),
@@ -349,6 +358,13 @@ class AppConfig:
             s = cp["Startup"]
             cfg.start_with_windows = s.getboolean("start_with_windows", cfg.start_with_windows)
             cfg.activate_on_start = s.getboolean("activate_on_start", cfg.activate_on_start)
+        if cp.has_section("Updates"):
+            upd = cp["Updates"]
+            cfg.auto_check_updates = upd.getboolean("auto_check_updates", cfg.auto_check_updates)
+            try:
+                cfg.last_update_check_ts = float(upd.get("last_update_check_ts", str(cfg.last_update_check_ts)))
+            except ValueError:
+                pass
         if cp.has_section("UI"):
             u = cp["UI"]
             cfg.show_tray_icon = u.getboolean("show_tray_icon", cfg.show_tray_icon)

@@ -49,6 +49,7 @@
       <tr><th>Top Tab Controls</th><td><strong>Active</strong> toggles live Explorer capture immediately; <strong>Exit App</strong> quits FlashCopier completely; <strong>Hide to Tray</strong> closes Configuration while keeping FlashCopier active in the background.</td></tr>
       <tr><th>General — Language</th><td>Switch interface language live (including English &amp; Arabic RTL) without restarting.</td></tr>
       <tr><th>General — Startup</th><td>Start FlashCopier in the system tray when Windows boots, and activate Explorer Ctrl+C / Ctrl+V &amp; right-drag capture automatically.</td></tr>
+      <tr><th>General — Updates</th><td>Automatically checks GitHub Releases (<code>api.github.com</code>) once per 24 hours (can be toggled anytime) or manually via <strong>Check for Updates</strong>, downloading the signed Windows x64 installer when ready.</td></tr>
       <tr><th>Appearance — Themes &amp; Accent</th><td>4 distinct architectural themes: <strong>System</strong> (native Windows Fluent 2 + live accent), <strong>Classic 3D</strong> (0px Win2000 3D bevels), <strong>Modern rounded</strong> (deep active topbar &amp; rounded cards), and <strong>MacOS</strong> (frosted surfaces, traffic-light dots &amp; capsule pills). Includes Bright, Dark, and Follow System modes, custom <strong>Progress Bar Colors</strong>, and a 1-click / custom <strong>Accent Color</strong> selector with automatic text contrast.</td></tr>
       <tr><th>Appearance — Finish Popup &amp; Sound</th><td>Shows a non-blocking 3-second bottom-right notification when transfers complete (or finish with errors). Optional Finish sound toggle sits right on the Copy Window (OFF by default).</td></tr>
       <tr><th>Behavior — Move Confirmation</th><td>Default: <strong>Confirm cross-drive / network Moves only</strong> (same-drive instant moves stay seamless). Popup lets you Cancel, Change to Copy, or Move, with an option to remember your choice.</td></tr>
@@ -62,11 +63,21 @@
 
   <section>
     <h2>Privacy Statement</h2>
-    <p><span class="pill-ok">✓ 100% Offline &amp; Private</span></p>
+    <p><span class="pill-ok">✓ Private &amp; Zero Telemetry</span></p>
     <ul>
-      <li>FlashCopier makes <strong>zero external internet connections</strong>, collects <strong>no telemetry, analytics, or crash reports</strong>, and never transmits file names or user data anywhere.</li>
-      <li>Local IPC sockets (<code>127.0.0.1:47224</code> and <code>127.0.0.1:47225</code>) bind strictly to localhost with random per-machine authentication tokens.</li>
+      <li>FlashCopier collects <strong>no telemetry, analytics, usage metrics, or crash reports</strong>, and never transmits file names or user data anywhere.</li>
+      <li>The only external network call is an optional update check against <code>https://api.github.com/repos/wagdimaktri/FlashCopier/releases/latest</code> (and downloading the installer when you choose to update). You can turn off automatic checks anytime under <strong>Configuration → General → Updates</strong>.</li>
+      <li>Local IPC uses <strong>Windows Named Pipes</strong> (<code>\\.\pipe\FlashCopierService_IPC</code> and <code>\\.\pipe\FlashCopierUI_IPC_&lt;user&gt;</code>) with per-machine random authentication tokens — zero localhost TCP ports are opened.</li>
       <li>All settings are stored locally in <code>%APPDATA%\FlashCopier\flashcopier.ini</code> and removed cleanly on uninstall.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>GitHub, Source Code &amp; Support</h2>
+    <ul>
+      <li><strong>Repository:</strong> <a href="https://github.com/wagdimaktri/FlashCopier">https://github.com/wagdimaktri/FlashCopier</a></li>
+      <li><strong>Releases &amp; Downloads:</strong> <a href="https://github.com/wagdimaktri/FlashCopier/releases">https://github.com/wagdimaktri/FlashCopier/releases</a></li>
+      <li><strong>Bug Reports &amp; Support:</strong> <a href="https://github.com/wagdimaktri/FlashCopier/issues">https://github.com/wagdimaktri/FlashCopier/issues</a></li>
     </ul>
   </section>
 

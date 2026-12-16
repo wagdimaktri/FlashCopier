@@ -6,7 +6,6 @@ import ctypes
 import json
 import os
 import secrets
-import socket
 import subprocess
 import sys
 import threading
@@ -16,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from config import AppConfig
+from win_ipc import NamedPipeServer
 from engine import (
     CollisionDecision,
     CopyEngine,
@@ -28,8 +28,7 @@ from engine import (
 SERVICE_NAME = "FlashCopierService"
 SERVICE_DISPLAY_NAME = "FlashCopier File Copy Service"
 SERVICE_DESCRIPTION = "High-speed queueable file copy and move service for FlashCopier."
-IPC_HOST = "127.0.0.1"
-IPC_PORT = 47224
+IPC_PIPE_NAME = r"\\.\pipe\FlashCopierService_IPC"
 
 
 def get_ipc_token_path() -> Path:
@@ -195,69 +194,40 @@ class _ManagedTask:
 
 
 class ServiceCore:
-    """Runs IPC server and manages CopyEngine instances inside WagMakCopierService."""
+    """Runs Windows Named Pipe IPC server and manages CopyEngine instances inside FlashCopierService."""
 
-    def __init__(self, host: str = IPC_HOST, port: int = IPC_PORT) -> None:
-        self.host = host
-        self.port = port
+    def __init__(self, pipe_name: str = IPC_PIPE_NAME) -> None:
+        self.pipe_name = pipe_name
         self.token = get_or_create_ipc_token()
         self._stop_event = threading.Event()
-        self._sock: socket.socket | None = None
+        self._pipe_server: NamedPipeServer | None = None
         self._tasks: dict[str, _ManagedTask] = {}
         self._lock = threading.RLock()
         self._task_seq = 0
 
     def start(self) -> None:
-        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._sock.bind((self.host, self.port))
-        self._sock.listen(16)
-        self._sock.settimeout(0.5)
-        threading.Thread(target=self._accept_loop, daemon=True, name="WMCServiceAccept").start()
+        self._stop_event.clear()
+        self._pipe_server = NamedPipeServer(
+            self.pipe_name,
+            self._dispatch,
+            allow_authenticated_users=True,
+            thread_name="FCServicePipeAccept",
+        )
+        self._pipe_server.start()
 
     def stop(self) -> None:
         self._stop_event.set()
         with self._lock:
             for t in self._tasks.values():
                 t.engine.cancel()
-        if self._sock:
-            try:
-                self._sock.close()
-            except OSError:
-                pass
+        if self._pipe_server is not None:
+            self._pipe_server.stop()
+            self._pipe_server = None
 
     def serve_forever(self) -> None:
         self.start()
         while not self._stop_event.is_set():
             self._stop_event.wait(0.5)
-
-    def _accept_loop(self) -> None:
-        assert self._sock is not None
-        while not self._stop_event.is_set():
-            try:
-                conn, _addr = self._sock.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            threading.Thread(target=self._handle_client, args=(conn,), daemon=True).start()
-
-    def _handle_client(self, conn: socket.socket) -> None:
-        with conn:
-            f = conn.makefile("r", encoding="utf-8", errors="replace")
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    req = json.loads(line)
-                    resp = self._dispatch(req)
-                except Exception as exc:
-                    resp = {"ok": False, "error": str(exc)}
-                try:
-                    conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
-                except OSError:
-                    break
 
     def _dispatch(self, req: dict[str, Any]) -> dict[str, Any]:
         if req.get("token") != self.token:

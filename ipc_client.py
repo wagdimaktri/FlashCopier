@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import socket
 import threading
 import time
 from pathlib import Path
@@ -19,30 +18,24 @@ from engine import (
     ErrorLogEntry,
     TaskMode,
 )
-from service import IPC_HOST, IPC_PORT, get_or_create_ipc_token
+from service import IPC_PIPE_NAME, get_or_create_ipc_token
+from win_ipc import named_pipe_request
 
 
 class ServiceClient:
-    """Thread-safe RPC client for SuperWagMakService."""
+    """Thread-safe Windows Named Pipe RPC client for FlashCopierService."""
 
-    def __init__(self, host: str = IPC_HOST, port: int = IPC_PORT, timeout: float = 3.0) -> None:
-        self.host = host
-        self.port = port
+    def __init__(self, pipe_name: str = IPC_PIPE_NAME, timeout: float = 3.0) -> None:
+        self.pipe_name = pipe_name
         self.timeout = timeout
         self.token = get_or_create_ipc_token()
 
     def call(self, cmd: str, **params: Any) -> dict[str, Any]:
         payload = {"cmd": cmd, "token": self.token, **params}
-        with socket.create_connection((self.host, self.port), timeout=self.timeout) as sock:
-            sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
-            f = sock.makefile("r", encoding="utf-8", errors="replace")
-            line = f.readline()
-            if not line:
-                raise ConnectionError("Empty response from SuperWagMakService")
-            resp = json.loads(line)
-            if not resp.get("ok", False):
-                raise RuntimeError(resp.get("error", "Service command failed"))
-            return resp
+        resp = named_pipe_request(self.pipe_name, payload, timeout=self.timeout)
+        if not resp.get("ok", False):
+            raise RuntimeError(resp.get("error", "Service command failed"))
+        return resp
 
     def is_available(self) -> bool:
         try:

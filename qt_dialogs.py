@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import os
+import tempfile
+import threading
+import time
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Literal
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QMouseEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -34,6 +38,8 @@ from PySide6.QtWidgets import (
 
 from config import (
     APP_NAME,
+    APP_REPO_URL,
+    APP_RELEASES_URL,
     APP_VERSION,
     AppConfig,
     BadDiskAction,
@@ -56,6 +62,7 @@ from file_unlock import find_locking_processes, is_file_in_use_error, terminate_
 from i18n import TRANSLATIONS, tr
 from qt_theme import FramelessDialog
 from qt_widgets import HoverMenuButton, QtProgressBar, load_capture_status_icon, load_qt_icon, load_qt_pixmap
+from updater import UpdateInfo, check_for_updates, download_installer, launch_installer
 
 
 def open_help_page() -> None:
@@ -780,6 +787,7 @@ class ConfigPanel(QWidget):
         parent: QWidget | None = None,
         corner_widget_factory: Callable[[], QWidget] | None = None,
         on_live_preview: Callable[[], None] | None = None,
+        has_active_transfers_fn: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__(parent)
         self.config_obj = config
@@ -787,6 +795,7 @@ class ConfigPanel(QWidget):
         self._show_apply_button = show_apply_button
         self._corner_widget_factory = corner_widget_factory
         self._on_live_preview = on_live_preview
+        self._has_active_transfers_fn = has_active_transfers_fn
         self._selected_style: ThemeStyle = config.theme_style
         self._custom_accent: str = normalize_hex_color(config.custom_accent_color)
 
@@ -884,8 +893,26 @@ class ConfigPanel(QWidget):
         hl.addWidget(b_help)
         lay.addWidget(gb_help)
 
+        gb_upd = QGroupBox(tr(L, "cfg_updates_gb"), w)
+        ul = QHBoxLayout(gb_upd)
+        self.auto_update_chk = QCheckBox(tr(L, "cfg_auto_update"), gb_upd)
+        self.auto_update_chk.setChecked(c.auto_check_updates)
+        b_upd = QPushButton(tr(L, "cfg_check_updates"), gb_upd)
+        b_upd.clicked.connect(self._on_check_updates_clicked)
+        ul.addWidget(self.auto_update_chk, 1)
+        ul.addWidget(b_upd)
+        lay.addWidget(gb_upd)
+
         lay.addStretch(1)
         self.tabs.addTab(self._wrap_scroll(w), tr(L, "cfg_tab_general"))
+
+    def _on_check_updates_clicked(self) -> None:
+        dlg = UpdateCheckDialog(
+            self,
+            self.config_obj,
+            has_active_transfers_fn=self._has_active_transfers_fn,
+        )
+        dlg.exec()
 
     def _build_appearance_tab(self) -> None:
         w = QWidget()
@@ -1314,6 +1341,7 @@ class ConfigPanel(QWidget):
         c.language = self.lang_cb.currentText()
         c.start_with_windows = self.start_win_chk.isChecked()
         c.activate_on_start = self.act_start_chk.isChecked()
+        c.auto_check_updates = self.auto_update_chk.isChecked()
         set_start_with_windows(c.start_with_windows)
 
         c.theme_style = self._selected_style
@@ -1382,6 +1410,7 @@ class ConfigDialog(FramelessDialog):
         is_active_fn: Callable[[], bool] | None = None,
         on_toggle_active: Callable[[], bool] | None = None,
         on_exit_app: Callable[[], None] | None = None,
+        has_active_transfers_fn: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__(parent)
         self.config_obj = config
@@ -1406,6 +1435,7 @@ class ConfigDialog(FramelessDialog):
             parent=self,
             corner_widget_factory=self._build_tab_corner_controls,
             on_live_preview=self._on_panel_live_preview,
+            has_active_transfers_fn=has_active_transfers_fn,
         )
         lay.addWidget(self.panel, 1)
 
@@ -1581,10 +1611,172 @@ class AboutDialog(FramelessDialog):
         foot = QHBoxLayout()
         hp = QPushButton(tr(lang, "help_privacy"), self)
         hp.clicked.connect(open_help_page)
+        gh = QPushButton(tr(lang, "about_github"), self)
+        gh.clicked.connect(lambda: webbrowser.open(APP_REPO_URL))
         ok = QPushButton(tr(lang, "ok"), self)
         ok.setProperty("role", "primary")
         ok.clicked.connect(self.accept)
         foot.addWidget(hp)
+        foot.addWidget(gh)
         foot.addStretch(1)
         foot.addWidget(ok)
         lay.addLayout(foot)
+
+
+class _UpdaterSignals(QObject):
+    check_done = Signal(object, str)
+    dl_progress = Signal(int, int)
+    dl_done = Signal(str, str)
+
+
+class UpdateCheckDialog(FramelessDialog):
+    """Checks GitHub Releases for updates, downloads the Windows x64 installer, and launches it."""
+
+    def __init__(
+        self,
+        parent: QWidget | None,
+        config: AppConfig,
+        prefetched_info: UpdateInfo | None = None,
+        has_active_transfers_fn: Callable[[], bool] | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.config_obj = config
+        self._has_active_transfers_fn = has_active_transfers_fn
+        self._info: UpdateInfo | None = prefetched_info
+        self._cancel_ev = threading.Event()
+        self._sig = _UpdaterSignals(self)
+        self._sig.check_done.connect(self._on_check_done, Qt.ConnectionType.QueuedConnection)
+        self._sig.dl_progress.connect(self._on_dl_progress, Qt.ConnectionType.QueuedConnection)
+        self._sig.dl_done.connect(self._on_dl_done, Qt.ConnectionType.QueuedConnection)
+
+        L = config.language
+        lay, _, _ = self._init_frameless_shell(tr(L, "upd_title"), config, resizable=False, show_min_max=False)
+        self.resize(480, 230)
+
+        self._status_lbl = QLabel(tr(L, "upd_checking"), self)
+        self._status_lbl.setWordWrap(True)
+        lay.addWidget(self._status_lbl)
+
+        self._notes_lbl = QLabel("", self)
+        self._notes_lbl.setProperty("muted", True)
+        self._notes_lbl.setWordWrap(True)
+        self._notes_lbl.hide()
+        lay.addWidget(self._notes_lbl)
+
+        self._pbar = QtProgressBar(self)
+        self._pbar.set_colors(config)
+        self._pbar.set_percent(0.0)
+        self._pbar.hide()
+        lay.addWidget(self._pbar)
+
+        lay.addStretch(1)
+
+        foot = QHBoxLayout()
+        self._b_rel = QPushButton(tr(L, "upd_open_releases"), self)
+        self._b_rel.clicked.connect(self._open_releases)
+        foot.addWidget(self._b_rel)
+        foot.addStretch(1)
+
+        self._b_dl = QPushButton(tr(L, "upd_download_install"), self)
+        self._b_dl.setProperty("role", "primary")
+        self._b_dl.clicked.connect(self._start_download)
+        self._b_dl.hide()
+        foot.addWidget(self._b_dl)
+
+        self._b_close = QPushButton(tr(L, "ok"), self)
+        self._b_close.clicked.connect(self._on_close_clicked)
+        foot.addWidget(self._b_close)
+        lay.addLayout(foot)
+
+        if prefetched_info is not None:
+            self._apply_info(prefetched_info)
+        else:
+            threading.Thread(target=self._run_check, daemon=True, name="FCUpdateCheck").start()
+
+    def _open_releases(self) -> None:
+        url = self._info.release_url if (self._info and self._info.release_url) else APP_RELEASES_URL
+        webbrowser.open(url)
+
+    def _run_check(self) -> None:
+        try:
+            info = check_for_updates(APP_VERSION)
+            self.config_obj.last_update_check_ts = time.time()
+            self.config_obj.save()
+            self._sig.check_done.emit(info, "")
+        except Exception as exc:
+            self._sig.check_done.emit(None, str(exc))
+
+    def _on_check_done(self, info: UpdateInfo | None, err: str) -> None:
+        L = self.config_obj.language
+        if err or info is None:
+            self._status_lbl.setText(tr(L, "upd_failed", error=err or "Network error"))
+            return
+        self._apply_info(info)
+
+    def _apply_info(self, info: UpdateInfo) -> None:
+        self._info = info
+        L = self.config_obj.language
+        if not info.is_update_available:
+            self._status_lbl.setText(tr(L, "upd_up_to_date", version=info.current_version))
+            return
+        self._status_lbl.setText(tr(L, "upd_available", latest=info.latest_version, current=info.current_version))
+        if info.release_notes:
+            preview = info.release_notes[:260] + ("..." if len(info.release_notes) > 260 else "")
+            self._notes_lbl.setText(preview)
+            self._notes_lbl.show()
+        if info.asset_url:
+            self._b_dl.show()
+
+    def _start_download(self) -> None:
+        if self._info is None or not self._info.asset_url:
+            self._open_releases()
+            return
+        L = self.config_obj.language
+        if self._has_active_transfers_fn is not None and self._has_active_transfers_fn():
+            show_themed_message(self, tr(L, "upd_title"), tr(L, "upd_active_transfer_warn"), self.config_obj)
+            return
+
+        self._b_dl.setEnabled(False)
+        self._status_lbl.setText(tr(L, "upd_downloading", name=self._info.asset_name or "installer.exe"))
+        self._pbar.set_percent(0.0)
+        self._pbar.show()
+
+        url = self._info.asset_url
+        fname = self._info.asset_name or f"FlashCopier_{self._info.latest_version}_Setup.exe"
+        dest = Path(tempfile.gettempdir()) / "FlashCopierUpdates" / fname
+
+        def _worker() -> None:
+            try:
+                out = download_installer(
+                    url,
+                    dest,
+                    progress_cb=lambda d, t: self._sig.dl_progress.emit(d, t),
+                    cancel_event=self._cancel_ev,
+                )
+                self._sig.dl_done.emit(str(out), "")
+            except Exception as exc:
+                self._sig.dl_done.emit("", str(exc))
+
+        threading.Thread(target=_worker, daemon=True, name="FCUpdateDownload").start()
+
+    def _on_dl_progress(self, done: int, total: int) -> None:
+        if total > 0:
+            self._pbar.set_percent(min(100.0, (done / total) * 100.0))
+
+    def _on_dl_done(self, path_str: str, err: str) -> None:
+        L = self.config_obj.language
+        if err or not path_str:
+            self._b_dl.setEnabled(True)
+            self._status_lbl.setText(tr(L, "upd_failed", error=err or "Download failed"))
+            return
+        self._pbar.set_percent(100.0)
+        if self._has_active_transfers_fn is not None and self._has_active_transfers_fn():
+            self._b_dl.setEnabled(True)
+            show_themed_message(self, tr(L, "upd_title"), tr(L, "upd_active_transfer_warn"), self.config_obj)
+            return
+        launch_installer(Path(path_str))
+        self.accept()
+
+    def _on_close_clicked(self) -> None:
+        self._cancel_ev.set()
+        self.reject()
