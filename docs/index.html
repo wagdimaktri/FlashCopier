@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FlashCopier · File transfers for Windows</title>
-<meta name="description" content="Explore FlashCopier 1.1 for Windows. See the transfer queue, file conflict options, appearance settings and Arabic interface.">
+<meta name="description" content="Explore FlashCopier 1.2 for Windows. Tabbed transfers, native-style Windows Copy theme with live speed graph, FTP/FTPS support, 5 themes, and Arabic RTL interface.">
 <link rel="icon" href="assets/icon.png"><link rel="stylesheet" href="style.css">
 <script defer src="site.js"></script></head>
 <body id="top">
@@ -13,35 +13,38 @@
 <main>
 <section class="hero">
 <h1>File transfers, <em>in focus.</em></h1>
-<p>Manage Windows copy and move jobs in one tabbed window. <br>See what’s moving, what’s next, and how long it’ll take.</p>
+<p>Manage Windows copy, move, and FTP/FTPS jobs in one tabbed window.<br>See live throughput, control every queue, and keep your files safe.</p>
 <div class="hero-cta">
 <a class="dl-btn" href="https://github.com/wagdimaktri/FlashCopier/releases/latest"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M4 19h16"/></svg>Download for Windows (x64)</a>
-<a class="rel-link" href="https://github.com/wagdimaktri/FlashCopier/releases">v1.1 · Free &amp; Open Source (GPL v3)</a>
+<a class="rel-link" href="https://github.com/wagdimaktri/FlashCopier/releases">v1.2 (v1.1 also available) · Free &amp; Open Source (GPL v3)</a>
 </div>
 <div id="screenshots">
 <svg class="wave" viewBox="0 0 1500 660" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="flow" x2="0" y2="1"><stop stop-color="#ffcf65"/><stop offset=".56" stop-color="#ff7000"/><stop offset="1" stop-color="#ff3c00"/></linearGradient></defs><g fill="none" stroke="url(#flow)"></g></svg>
 <div class="switch" role="group" aria-label="Screenshots">
-<a aria-pressed="true" href="assets/queue.png"><svg viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/></svg>Queue</a>
-<a href="assets/options.png"><svg viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>Options</a>
-<a href="assets/themes.png"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg>Themes</a>
+<a aria-pressed="true" href="assets/win_copy_theme.png"><svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 3 9-9M3 20h18"/></svg>Windows Copy</a>
+<a href="assets/queue.png"><svg viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/></svg>Queue</a>
+<a href="assets/ftp_copy.png"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16M7 4l-3 3 3 3M17 14l3 3-3 3"/></svg>FTP / FTPS</a>
+<a href="assets/win_copy_collision.png"><svg viewBox="0 0 24 24"><path d="M8 7h8v10H8zM5 10v9h9"/></svg>Conflicts</a>
+<a href="assets/themes_v12.png"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg>5 Themes</a>
 <a href="assets/arabic.png" lang="ar"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>العربية</a>
 </div>
-<figure><a class="shot" href="assets/queue.png" aria-label="Enlarge screenshot"><img src="assets/queue.png" alt="Dark transfer queue with two tabs, progress bars and pending files" width="1248" height="834"></a>
-<figcaption aria-live="polite">FlashCopier 1.1 · Transfer queue with sample files and progress</figcaption></figure>
+<figure><a class="shot" href="assets/win_copy_theme.png" aria-label="Enlarge screenshot"><img src="assets/win_copy_theme.png" alt="Windows Copy theme with live throughput graph and extended controls"></a>
+<figcaption aria-live="polite">FlashCopier 1.2 · Windows Copy theme with live throughput graph and extended controls</figcaption></figure>
 </div></section>
 <section id="features">
-<h2>Inside FlashCopier</h2>
+<h2>Inside FlashCopier 1.2</h2>
 <div class="split">
 <div class="rows">
-<details open><summary>Plan the next transfer</summary><p>Start a copy from Explorer or drop files into a new job. Reorder pending files, pause a transfer, or pull a tab into its own window.</p></details>
-<details><summary>Choose how to handle duplicates</summary><p>When a file already exists, ask each time, skip it, or rename one copy. Set a different rule for each job.</p></details>
-<details><summary>Customize the window</summary><p>Choose from four window styles, pick an accent color, and switch between light, dark, and system appearance.</p></details>
-<details><summary>Work in Arabic or English</summary><p>Switch to a right-to-left layout with Arabic controls and progress labels. File names and drive paths stay visible alongside them.</p></details>
+<details open><summary>Familiar Windows Copy look, FlashCopier power</summary><p>Use the new Windows Copy theme for a clean live throughput graph that freezes on pause, with full queue controls and options one click away.</p></details>
+<details><summary>Plan and control every transfer</summary><p>Start copies from Explorer or drop files into a waiting tab. Reorder pending files, pause or resume safely, cap speeds, or detach tabs into separate windows.</p></details>
+<details><summary>Built-in FTP &amp; FTPS transfers</summary><p>Download from FTP servers, upload local folders, or stream directly between two servers — with Explicit TLS and encrypted saved profiles.</p></details>
+<details><summary>Clear file conflict choices</summary><p>Replace, replace only when different, keep both files, skip, or resume partial transfers — with an option to apply your choice to all conflicts.</p></details>
+<details><summary>5 themes &amp; theme-matched controls</summary><p>Switch live across System, Windows Copy, Classic 3D, Modern rounded, and MacOS in light, dark, or system mode, with custom accent colors and matching toggle styles.</p></details>
+<details><summary>Work in Arabic or English</summary><p>Switch live to a full right-to-left (RTL) Arabic layout with zero telemetry, zero tracking, and built-in GitHub update checks.</p></details>
 </div>
-<a class="detail shot" href="assets/queue.png" aria-label="Enlarge feature screenshot"><img src="assets/queue.png" alt="Transfer queue"></a>
+<a class="detail shot" href="assets/win_copy_theme.png" aria-label="Enlarge feature screenshot"><img src="assets/win_copy_theme.png" alt="Windows Copy theme"></a>
 </div></section>
 </main>
-<footer><span>FlashCopier 1.1 · By WagMak</span><a href="https://github.com/wagdimaktri/FlashCopier/blob/main/LICENSE">GPL v3 ↗</a><a href="#top">Back to top ↑</a></footer>
+<footer><span>FlashCopier 1.2 · By WagMak</span><a href="https://github.com/wagdimaktri/FlashCopier/releases">All Releases</a><a href="https://github.com/wagdimaktri/FlashCopier/blob/main/LICENSE">GPL v3 ↗</a><a href="#top">Back to top ↑</a></footer>
 <dialog aria-label="Screenshot viewer"><button aria-label="Close screenshot">×</button><img alt=""></dialog>
 </body></html>
-

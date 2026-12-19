@@ -1,6 +1,13 @@
 const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
 const tabs=all('.switch a'), rows=all('details'), modal=$('dialog');
-const labels=['Transfer queue with sample files and progress','Options for an individual transfer','Window styles and accent colors','Arabic interface with right-to-left controls'];
+const labels=[
+ 'Windows Copy theme with live throughput graph and extended controls',
+ 'Dark transfer queue with tabs, progress bars, and pending files',
+ 'Built-in FTP and FTPS transfers with saved encrypted profiles',
+ 'Windows-style file conflict dialog with replace, rename, skip, and resume',
+ 'Five visual themes with custom accents and theme-matched toggles',
+ 'Arabic interface with full right-to-left (RTL) controls'
+];
 for(let i=0;i<54;i++){
  const t=i/53, path=document.createElementNS('http://www.w3.org/2000/svg','path');
  path.setAttribute('d',`M-20 ${125+320*t} C210 ${120+400*t} 305 ${695-360*t} 725 365 S1220 ${70+565*t} 1520 ${50+275*t}`);
@@ -20,7 +27,7 @@ tabs.forEach((tab,i)=>{
   e.preventDefault();
   tabs.forEach(a=>a.setAttribute('aria-pressed',String(a===tab)));
   update($('figure a'),i);
-  $('figcaption').textContent='FlashCopier 1.1 · '+labels[i];
+  $('figcaption').textContent='FlashCopier 1.2 · '+labels[i];
  };
 });
 rows.forEach((row,i)=>row.querySelector('summary').onclick=e=>{
