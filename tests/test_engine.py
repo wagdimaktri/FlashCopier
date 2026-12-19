@@ -821,5 +821,203 @@ class TestNamedPipesAndUpdater(unittest.TestCase):
         self.assertEqual(info.asset_name, "FlashCopier_1.2_Windows_x64_Setup.exe")
 
 
+class TestV12StabilityThemeAndFtp(unittest.TestCase):
+    def test_single_instance_mutex_blocks_duplicate_and_releases(self) -> None:
+        if os.name != "nt":
+            return
+        from main import acquire_single_instance_mutex, release_single_instance_mutex
+
+        mname = f"Local\\FlashCopier_TestMutex_{os.getpid()}"
+        ok1, h1 = acquire_single_instance_mutex(mname)
+        self.assertTrue(ok1)
+        self.assertNotEqual(h1, 0)
+        try:
+            ok2, h2 = acquire_single_instance_mutex(mname)
+            self.assertFalse(ok2)
+            self.assertEqual(h2, 0)
+        finally:
+            release_single_instance_mutex(h1)
+
+        ok3, h3 = acquire_single_instance_mutex(mname)
+        self.assertTrue(ok3)
+        release_single_instance_mutex(h3)
+
+    def test_win_copy_theme_palette_and_config_roundtrip(self) -> None:
+        from config import APP_VERSION, get_theme_palette
+
+        self.assertEqual(APP_VERSION, "1.2")
+        for mode in ("light", "dark"):
+            pal = get_theme_palette("win_copy", mode)
+            self.assertEqual(pal["accent"], "#06B025")
+            self.assertEqual(pal["green"], "#06B025")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ini = Path(tmp) / "wc.ini"
+            cfg = AppConfig(theme_style="win_copy", theme_mode="dark")
+            cfg.save(ini)
+            loaded = AppConfig.load(ini)
+            self.assertEqual(loaded.theme_style, "win_copy")
+            self.assertEqual(loaded.theme_mode, "dark")
+
+    def test_ftp_dpapi_profiles_and_list_parsing(self) -> None:
+        from ftp_engine import (
+            FtpProfile,
+            delete_ftp_profile,
+            dpapi_decrypt,
+            dpapi_encrypt,
+            load_ftp_profiles,
+            parse_ftp_list_line,
+            save_ftp_profile,
+        )
+
+        if os.name == "nt":
+            enc = dpapi_encrypt("SuperSecret#2026!")
+            self.assertTrue(enc)
+            self.assertNotIn("SuperSecret", enc)
+            self.assertEqual(dpapi_decrypt(enc), "SuperSecret#2026!")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pfile = Path(tmp) / "ftp_profiles.json"
+            prof = FtpProfile(name="Prod", host="ftp.example.com", port=2121, use_tls=True, username="ops", password="MyPassword123")
+            save_ftp_profile(prof, save_password=True, path=pfile)
+            raw_txt = pfile.read_text(encoding="utf-8")
+            self.assertNotIn("MyPassword123", raw_txt)
+            loaded = load_ftp_profiles(pfile)
+            self.assertEqual(len(loaded), 1)
+            self.assertEqual(loaded[0].host, "ftp.example.com")
+            self.assertEqual(loaded[0].port, 2121)
+            if os.name == "nt":
+                self.assertEqual(loaded[0].resolved_password(), "MyPassword123")
+            delete_ftp_profile("Prod", path=pfile)
+            self.assertEqual(load_ftp_profiles(pfile), [])
+
+        e1 = parse_ftp_list_line("drwxr-xr-x 2 root root 4096 Dec 19 17:00 backups", "/")
+        self.assertIsNotNone(e1)
+        assert e1 is not None
+        self.assertTrue(e1.is_dir)
+        self.assertEqual(e1.path, "/backups")
+
+        e2 = parse_ftp_list_line("12-19-26  05:00PM       1048576 archive.zip", "/backups")
+        self.assertIsNotNone(e2)
+        assert e2 is not None
+        self.assertFalse(e2.is_dir)
+        self.assertEqual(e2.size, 1048576)
+        self.assertEqual(e2.path, "/backups/archive.zip")
+
+    def test_ftp_copy_engine_all_three_directions(self) -> None:
+        from ftp_engine import FtpCopyEngine, FtpProfile, RemoteEntry
+
+        class _FakeFtp:
+            def __init__(self, store: dict[str, bytes]) -> None:
+                self.store = store
+
+            def mlsd(self, path: str = "/"):
+                p = path.rstrip("/") or "/"
+                for k, v in self.store.items():
+                    if k.startswith(p if p == "/" else p + "/"):
+                        rel = k[len(p):].lstrip("/")
+                        if "/" not in rel and rel:
+                            yield (rel, {"type": "file", "size": str(len(v))})
+
+            def mkd(self, path: str) -> None:
+                _ = path
+
+            def retrbinary(self, cmd: str, cb, blocksize: int = 65536) -> None:
+                remote = cmd.split(" ", 1)[1]
+                data = self.store[remote]
+                for i in range(0, len(data), 16):
+                    cb(data[i : i + 16])
+
+            def storbinary(self, cmd: str, fp, blocksize: int = 65536) -> None:
+                remote = cmd.split(" ", 1)[1]
+                chunks = []
+                while True:
+                    c = fp.read(16)
+                    if not c:
+                        break
+                    chunks.append(c)
+                self.store[remote] = b"".join(chunks)
+
+            def quit(self) -> None:
+                pass
+
+        store_a: dict[str, bytes] = {"/data/hello.bin": b"FLASHCOPIER_FTP_PAYLOAD_1234567890"}
+        store_b: dict[str, bytes] = {}
+        prof_a = FtpProfile(name="A", host="host-a")
+        prof_b = FtpProfile(name="B", host="host-b")
+
+        def _fake_connect(p: FtpProfile):
+            return _FakeFtp(store_a if p.host == "host-a" else store_b)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = AppConfig()
+
+            # 1. FTP -> Local
+            dl_dir = root / "dl"
+            eng1 = FtpCopyEngine(
+                direction="ftp_to_local",
+                config=cfg,
+                source_profile=prof_a,
+                source_remote_entries=[RemoteEntry(name="hello.bin", path="/data/hello.bin", is_dir=False, size=len(store_a["/data/hello.bin"]))],
+                dest_local_dir=dl_dir,
+                connect_fn=_fake_connect,
+            )
+            eng1.start()
+            eng1.wait(timeout=10)
+            self.assertEqual(eng1.stats.state, "done")
+            self.assertEqual((dl_dir / "hello.bin").read_bytes(), store_a["/data/hello.bin"])
+
+            # 2. Local -> FTP
+            up_file = root / "upload.txt"
+            up_file.write_bytes(b"UPLOADED_VIA_FLASHCOPIER_12")
+            eng2 = FtpCopyEngine(
+                direction="local_to_ftp",
+                config=cfg,
+                dest_profile=prof_b,
+                source_local_paths=[up_file],
+                dest_remote_dir="/incoming",
+                connect_fn=_fake_connect,
+            )
+            eng2.start()
+            eng2.wait(timeout=10)
+            self.assertEqual(eng2.stats.state, "done")
+            self.assertEqual(store_b["/incoming/upload.txt"], b"UPLOADED_VIA_FLASHCOPIER_12")
+
+            # 3. FTP -> FTP (streamed)
+            eng3 = FtpCopyEngine(
+                direction="ftp_to_ftp",
+                config=cfg,
+                source_profile=prof_a,
+                dest_profile=prof_b,
+                source_remote_entries=[RemoteEntry(name="hello.bin", path="/data/hello.bin", is_dir=False, size=len(store_a["/data/hello.bin"]))],
+                dest_remote_dir="/mirror",
+                connect_fn=_fake_connect,
+            )
+            eng3.start()
+            eng3.wait(timeout=10)
+            self.assertEqual(eng3.stats.state, "done")
+            self.assertEqual(store_b["/mirror/hello.bin"], store_a["/data/hello.bin"])
+
+    def test_v12_defaults_and_paused_graph_freeze(self) -> None:
+        cfg = AppConfig()
+        self.assertFalse(cfg.always_on_top)
+        self.assertTrue(cfg.visual_verification_badges)
+
+        from PySide6.QtWidgets import QApplication
+        from qt_widgets import WinCopySpeedGraphWidget
+
+        app = QApplication.instance() or QApplication([])
+        _ = app
+        g = WinCopySpeedGraphWidget(cfg)
+        g.push_sample(500 * 1024 * 1024, "Speed: 500 MB/Sec", paused=False)
+        g.push_sample(520 * 1024 * 1024, "Speed: 520 MB/Sec", paused=False)
+        snap = list(g._samples)
+        for _ in range(10):
+            g.push_sample(0.0, "Speed: 0 B/Sec", paused=True)
+        self.assertEqual(list(g._samples), snap)
+        self.assertTrue(g._paused)
+
+
 if __name__ == "__main__":
     unittest.main()
