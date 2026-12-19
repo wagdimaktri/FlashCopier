@@ -24,10 +24,10 @@
 
 Includes all features from v1.1, plus:
 
-- **Stability Fixes**: Hardened single-instance enforcement (no duplicate tray/background processes), improved Explorer clipboard/paste reliability, automatic taskbar & sleep/wake recovery, and graceful local transfer fallback.
-- **New Theme — Windows Copy**: Native Windows-like copy window with a live throughput speed graph (freezes cleanly on pause), one-click **Extended options**, and a Windows-style file conflict dialog.
-- **FTP / FTPS File Transfers**: Download (`FTP → Local`), upload (`Local → FTP`), or transfer directly between servers (`FTP → FTP`) with Explicit TLS and encrypted saved profiles.
-- **UI & Theme Polish**: Theme-accurate Apple, Windows 11, and Classic 3D toggles across the app, always-on theme-matched colored status indicators, `Always on top` off by default, and **Check for Updates** right inside **About**.
+- **New Windows Copy theme** with live speed graph
+- **Built-in FTP / FTPS file transfers**
+- **Performance and stability improvements**
+- **Refined theme toggles and visual polish**
 
 ---
 
