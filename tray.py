@@ -35,6 +35,7 @@ class Win32TrayIcon:
         get_task_count_fn: Callable[[], int] | None = None,
         get_lang_fn: Callable[[], str] | None = None,
         get_tasks_snapshot_fn: Callable[[], list[str]] | None = None,
+        on_explorer_restarted: Callable[[], None] | None = None,
     ) -> None:
         self.tooltip = tooltip
         self.on_command = on_command
@@ -42,6 +43,7 @@ class Win32TrayIcon:
         self.get_task_count_fn = get_task_count_fn or (lambda: 0)
         self.get_lang_fn = get_lang_fn or (lambda: "English")
         self.get_tasks_snapshot_fn = get_tasks_snapshot_fn or (lambda: [])
+        self.on_explorer_restarted = on_explorer_restarted
         self._hwnd: int = 0
         self._hicon_active: int = 0
         self._hicon_inactive: int = 0
@@ -179,7 +181,37 @@ class Win32TrayIcon:
             if cmd:
                 self.on_command(int(cmd))
 
+        wm_taskbar_created = win32gui.RegisterWindowMessage("TaskbarCreated")
+
+        def _add_tray_icon(hwnd: int) -> bool:
+            active = self.is_active_fn()
+            lang = self.get_lang_fn()
+            hicon = self._hicon_active if active else (self._hicon_inactive or self._hicon_active)
+            state_lbl = tr(lang, "capture_active" if active else "capture_paused")
+            tip = f"{self.tooltip} ({state_lbl})"[:127]
+            nid = (
+                hwnd,
+                1,
+                win32gui.NIF_ICON | win32gui.NIF_MESSAGE | win32gui.NIF_TIP,
+                WM_TRAYICON,
+                hicon,
+                tip,
+            )
+            try:
+                win32gui.Shell_NotifyIcon(win32gui.NIM_ADD, nid)
+                return True
+            except Exception:
+                return False
+
         def wndproc(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
+            if msg == wm_taskbar_created and wm_taskbar_created:
+                _add_tray_icon(hwnd)
+                if self.on_explorer_restarted is not None:
+                    try:
+                        self.on_explorer_restarted()
+                    except Exception:
+                        pass
+                return 0
             if msg == WM_TRAYICON:
                 if lparam in (win32con.WM_RBUTTONUP, win32con.WM_CONTEXTMENU):
                     _show_menu(hwnd)
@@ -226,29 +258,16 @@ class Win32TrayIcon:
             self._hicon_active = self._load_icon("assets/flashcopier.ico", default_icon)
         self._hicon_inactive = self._load_icon("assets/tray_inactive.ico", self._hicon_active)
 
-        active = self.is_active_fn()
-        hicon = self._hicon_active if active else self._hicon_inactive
-        tip = f"{self.tooltip} ({'Active' if active else 'Disabled'})"[:127]
-        nid = (
-            self._hwnd,
-            1,
-            win32gui.NIF_ICON | win32gui.NIF_MESSAGE | win32gui.NIF_TIP,
-            WM_TRAYICON,
-            hicon,
-            tip,
-        )
         added = False
         for _attempt in range(10):
             if not self._running:
                 break
-            try:
-                win32gui.Shell_NotifyIcon(win32gui.NIM_ADD, nid)
+            if _add_tray_icon(self._hwnd):
                 added = True
                 break
-            except Exception:
-                import time
+            import time
 
-                time.sleep(0.5)
+            time.sleep(0.5)
 
         if not added:
             return

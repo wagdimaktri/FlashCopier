@@ -165,6 +165,7 @@ class _ManagedTask:
         self._prompt_lock = threading.Lock()
         self._pending_prompts: dict[str, tuple[threading.Event, dict[str, Any]]] = {}
         self.prompt_queue: list[dict[str, Any]] = []
+        self.finished_ts: float | None = None
 
     def ask_prompt(self, payload: dict[str, Any], timeout: float = 3600.0) -> dict[str, Any] | None:
         pid = secrets.token_hex(8)
@@ -229,15 +230,29 @@ class ServiceCore:
         while not self._stop_event.is_set():
             self._stop_event.wait(0.5)
 
+    def _prune_finished_tasks(self, max_age_sec: float = 600.0) -> None:
+        now = time.monotonic()
+        with self._lock:
+            to_drop: list[str] = []
+            for tid, mt in self._tasks.items():
+                if mt.engine.is_finished:
+                    if mt.finished_ts is None:
+                        mt.finished_ts = now
+                    elif (now - mt.finished_ts) >= max_age_sec:
+                        to_drop.append(tid)
+            for tid in to_drop:
+                self._tasks.pop(tid, None)
+
     def _dispatch(self, req: dict[str, Any]) -> dict[str, Any]:
         if req.get("token") != self.token:
             return {"ok": False, "error": "unauthorized"}
 
         cmd = req.get("cmd")
         if cmd == "ping":
-            return {"ok": True, "service": SERVICE_NAME, "version": "22"}
+            return {"ok": True, "service": SERVICE_NAME, "version": "1.1"}
 
         if cmd == "list_tasks":
+            self._prune_finished_tasks()
             with self._lock:
                 out = []
                 for tid, mt in self._tasks.items():
@@ -256,6 +271,7 @@ class ServiceCore:
                 return {"ok": True, "tasks": out}
 
         if cmd == "start_task":
+            self._prune_finished_tasks()
             mode: TaskMode = req["mode"]
             sources = [Path(p) for p in req["sources"]]
             dest_dir = Path(req["dest_dir"])

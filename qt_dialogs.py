@@ -1663,9 +1663,8 @@ class UpdateCheckDialog(FramelessDialog):
         self._notes_lbl.hide()
         lay.addWidget(self._notes_lbl)
 
-        self._pbar = QtProgressBar(self)
-        self._pbar.set_colors(config)
-        self._pbar.set_percent(0.0)
+        self._pbar = QtProgressBar(config, self)
+        self._pbar.set_progress(0.0, 100.0)
         self._pbar.hide()
         lay.addWidget(self._pbar)
 
@@ -1738,7 +1737,7 @@ class UpdateCheckDialog(FramelessDialog):
 
         self._b_dl.setEnabled(False)
         self._status_lbl.setText(tr(L, "upd_downloading", name=self._info.asset_name or "installer.exe"))
-        self._pbar.set_percent(0.0)
+        self._pbar.set_progress(0.0, 100.0)
         self._pbar.show()
 
         url = self._info.asset_url
@@ -1761,7 +1760,7 @@ class UpdateCheckDialog(FramelessDialog):
 
     def _on_dl_progress(self, done: int, total: int) -> None:
         if total > 0:
-            self._pbar.set_percent(min(100.0, (done / total) * 100.0))
+            self._pbar.set_progress(min(100.0, (done / total) * 100.0), 100.0)
 
     def _on_dl_done(self, path_str: str, err: str) -> None:
         L = self.config_obj.language
@@ -1769,7 +1768,7 @@ class UpdateCheckDialog(FramelessDialog):
             self._b_dl.setEnabled(True)
             self._status_lbl.setText(tr(L, "upd_failed", error=err or "Download failed"))
             return
-        self._pbar.set_percent(100.0)
+        self._pbar.set_progress(100.0, 100.0)
         if self._has_active_transfers_fn is not None and self._has_active_transfers_fn():
             self._b_dl.setEnabled(True)
             show_themed_message(self, tr(L, "upd_title"), tr(L, "upd_active_transfer_warn"), self.config_obj)

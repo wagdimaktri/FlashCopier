@@ -192,8 +192,13 @@ class MainWindow(QWidget):
                 get_task_count_fn=lambda: sum(len(w.all_panes()) for w in self.tasks),
                 get_lang_fn=lambda: self.config_obj.language,
                 get_tasks_snapshot_fn=self._get_tray_tasks_snapshot,
+                on_explorer_restarted=self._on_explorer_restarted,
             )
             self.tray.start()
+
+    def _on_explorer_restarted(self) -> None:
+        if self.paste_hook is not None:
+            self.paste_hook.reinstall_hook()
 
     def _setup_paste_hook(self) -> None:
         if os.name != "nt":
@@ -240,6 +245,8 @@ class MainWindow(QWidget):
 
     def _handle_remote_ui_cmd(self, req: dict[str, Any]) -> None:
         cmd = req.get("cmd")
+        if cmd == "ping":
+            return
         if cmd in ("show", "config"):
             self._open_config()
         elif cmd == "task":
@@ -365,6 +372,18 @@ class MainWindow(QWidget):
         return None
 
     def launch_task(self, mode: TaskMode, sources: list[Path], dest_dir: Path) -> CopyWindow | None:
+        try:
+            return self._launch_task_inner(mode, sources, dest_dir)
+        except Exception as exc:
+            show_themed_message(
+                None,
+                APP_NAME,
+                f"Failed to start transfer: {exc}",
+                self.config_obj,
+            )
+            return None
+
+    def _launch_task_inner(self, mode: TaskMode, sources: list[Path], dest_dir: Path) -> CopyWindow | None:
         # 1. Move Safety Confirmation
         if mode == "move":
             mv_cfg = self.config_obj.move_confirm_mode

@@ -152,7 +152,35 @@ class CopyTaskPane(QWidget):
                 self.pause_btn.setText(tr(self.lang, "btn_resume"))
                 self.pause_btn.setIcon(load_qt_icon(26))
             self._poll_timer.start(max(25, config.ui_update_interval_ms))
+            self._start_engine_with_fallback(mode, sources, dest_dir, config, start_paused)
+
+    def _start_engine_with_fallback(
+        self,
+        mode: TaskMode,
+        sources: list[Path],
+        dest_dir: Path | None,
+        config: AppConfig,
+        start_paused: bool = False,
+    ) -> None:
+        try:
             self.engine.start()
+        except Exception:
+            if isinstance(self.engine, RemoteCopyAdapter) and dest_dir is not None:
+                local_eng = CopyEngine(
+                    mode=mode,
+                    sources=sources,
+                    dest_dir=dest_dir,
+                    config=config,
+                    on_collision=self._on_collision_bg,
+                    on_error=self._on_error_bg,
+                    on_disk_space=self._on_disk_space_bg,
+                )
+                if start_paused:
+                    local_eng.pause()
+                self.engine = local_eng
+                self.engine.start()
+            else:
+                raise
 
     def _build_end_map(self) -> None:
         L = self.lang
