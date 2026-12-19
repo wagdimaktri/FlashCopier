@@ -1,4 +1,4 @@
-"""FlashCopier 1.1 — Queueable File Copy & Move Manager (PySide6 Entrypoint)."""
+"""FlashCopier 1.2 — Queueable File Copy & Move Manager (PySide6 Entrypoint)."""
 
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ def release_single_instance_mutex(handle: int) -> None:
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="FlashCopier 1.1 — High-Speed Queueable File Copy & Move Manager")
+    parser = argparse.ArgumentParser(description="FlashCopier 1.2 — High-Speed Queueable File Copy & Move Manager")
     parser.add_argument("--copy", nargs="+", help="Source files/folders to copy")
     parser.add_argument("--move", nargs="+", help="Source files/folders to move")
     parser.add_argument("--paste", help="Paste clipboard files into this destination folder")
@@ -131,6 +131,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.config or not args.tray:
             _forward_to_primary({"cmd": "config" if args.config else "show"})
         else:
+            # --tray launched while another FlashCopier tray instance is already active: stay singleton
             _forward_to_primary({"cmd": "ping"}, retries=3)
         return 0
 

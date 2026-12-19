@@ -15,18 +15,18 @@ try {
     }
 
     # 1. Build single native binary (Desktop + Tray + --service) via Nuitka standalone
-    Write-Host "[1/2] Building trimmed native FlashCopier.exe 1.1 (Nuitka standalone)..."
+    Write-Host "[1/2] Building trimmed native FlashCopier.exe 1.2 (Nuitka standalone)..."
     python -m nuitka --standalone --assume-yes-for-downloads `
         --output-dir="$mainOut" `
         --enable-plugin=pyside6 `
         --noinclude-qt-plugins=tls,networkinformation,sqldrivers,qml,iconengines `
-        --nofollow-import-to=tkinter,_ssl,_hashlib,unittest,pydoc,doctest,pdb,PIL,win32ui,PySide6.QtNetwork,PySide6.QtPdf,PySide6.QtSvg `
+        --nofollow-import-to=tkinter,unittest,pydoc,doctest,pdb,PIL,win32ui,PySide6.QtNetwork,PySide6.QtPdf,PySide6.QtSvg `
         --windows-console-mode=disable `
         --windows-icon-from-ico=assets\flashcopier.ico `
         --company-name="WagMak" `
         --product-name="FlashCopier" `
-        --product-version=1.1.0.0 `
-        --file-version=1.1.0.0 `
+        --product-version=1.2.0.0 `
+        --file-version=1.2.0.0 `
         --include-data-files=README.md=README.md `
         --include-data-files=help.html=help.html `
         --include-data-files=assets\flashcopier.ico=assets\flashcopier.ico `
@@ -49,8 +49,6 @@ try {
         "qt6pdf.dll",
         "qt6network.dll",
         "qt6svg.dll",
-        "libcrypto-3.dll",
-        "libssl-3.dll",
         "win32ui.pyd",
         "PySide6\QtNetwork.pyd",
         "shiboken6\msvcp140.dll",
@@ -87,7 +85,7 @@ try {
     & $iscc "$PSScriptRoot\installer.iss"
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
 
-    $setupExe = Join-Path $distDir "FlashCopier_1.1_Windows_x64_Setup.exe"
+    $setupExe = Join-Path $distDir "FlashCopier_1.2_Windows_x64_Setup.exe"
     $sizeMB = [math]::Round((Get-Item $setupExe).Length / 1MB, 2)
     Write-Host "Build complete: $setupExe ($sizeMB MB)"
 } finally {

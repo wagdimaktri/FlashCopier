@@ -186,14 +186,17 @@ class NamedPipeServer:
         self.allow_authenticated_users = allow_authenticated_users
         self.thread_name = thread_name
         self._stop_event = threading.Event()
+        self._ready_event = threading.Event()
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
         if os.name != "nt":
             return
         self._stop_event.clear()
+        self._ready_event.clear()
         self._thread = threading.Thread(target=self._accept_loop, daemon=True, name=self.thread_name)
         self._thread.start()
+        self._ready_event.wait(timeout=2.0)
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -249,6 +252,8 @@ class NamedPipeServer:
             try:
                 handle = next_handle if next_handle is not None else self._create_instance()
                 next_handle = None
+                if not self._ready_event.is_set():
+                    self._ready_event.set()
             except OSError:
                 time.sleep(0.05)
                 continue

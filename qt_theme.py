@@ -7,18 +7,22 @@ import ctypes.wintypes as wt
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt
-from PySide6.QtGui import QColor, QCursor, QIcon, QPalette
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, Qt
+from PySide6.QtGui import QBrush, QColor, QCursor, QIcon, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
     QFrame,
     QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
+    QProxyStyle,
     QPushButton,
     QSizeGrip,
+    QStyle,
+    QStyleOption,
     QVBoxLayout,
     QWidget,
 )
@@ -84,6 +88,182 @@ def apply_win32_dwm_dark_mode(hwnd: int, dark: bool) -> None:
             dwmapi.DwmSetWindowAttribute(wt.HWND(hwnd), ctypes.c_uint(19), ctypes.byref(val), ctypes.sizeof(val))
     except Exception:
         pass
+
+
+class FlashCopierProxyStyle(QProxyStyle):
+    """Paints theme-accurate QCheckBox indicators across every window & dialog:
+    - macos26: Apple iOS/macOS green/gray capsule toggle with large crisp white thumb
+    - system_win / win_copy / win11: Windows 11 Fluent capsule toggle (hollow outlined OFF, solid accent ON)
+    - classic: Classic 3D sunken square box with crisp checkmark
+    """
+
+    def __init__(self, base_style: QStyle | None = None) -> None:
+        super().__init__(base_style)
+        self._theme_style: ThemeStyle = "win11"
+        self._theme_mode: ThemeMode = "system"
+        self._custom_accent: str = ""
+
+    def set_theme(self, style: ThemeStyle, mode: ThemeMode, custom_accent: str = "") -> None:
+        self._theme_style = style
+        self._theme_mode = mode
+        self._custom_accent = normalize_hex_color(custom_accent)
+
+    def pixelMetric(self, metric: QStyle.PixelMetric, option=None, widget=None) -> int:  # type: ignore[override]
+        if metric == QStyle.PixelMetric.PM_IndicatorWidth:
+            if self._theme_style == "classic":
+                return 16
+            if self._theme_style == "macos26":
+                return 34
+            return 36
+        if metric == QStyle.PixelMetric.PM_IndicatorHeight:
+            if self._theme_style == "classic":
+                return 16
+            if self._theme_style == "macos26":
+                return 20
+            return 18
+        return super().pixelMetric(metric, option, widget)
+
+    def drawPrimitive(  # type: ignore[override]
+        self,
+        element: QStyle.PrimitiveElement,
+        option: QStyleOption,
+        painter: QPainter,
+        widget: QWidget | None = None,
+    ) -> None:
+        if element != QStyle.PrimitiveElement.PE_IndicatorCheckBox:
+            super().drawPrimitive(element, option, painter, widget)
+            return
+
+        painter.save()
+        rect = QRectF(option.rect)
+        state = option.state
+        checked = bool(state & QStyle.StateFlag.State_On)
+        hovered = bool(state & QStyle.StateFlag.State_MouseOver)
+        enabled = bool(state & QStyle.StateFlag.State_Enabled)
+        rtl = option.direction == Qt.LayoutDirection.RightToLeft
+
+        rmode = resolve_theme_mode(self._theme_mode)
+        pal = get_theme_palette(self._theme_style, rmode, self._custom_accent)
+        if not enabled:
+            painter.setOpacity(0.45)
+
+        if self._theme_style == "classic":
+            # Authentic Win2000 sunken 3D square checkbox with crisp checkmark
+            side = min(rect.width(), rect.height(), 16.0)
+            bx = int(round(rect.center().x() - side / 2.0))
+            by = int(round(rect.center().y() - side / 2.0))
+            s = int(round(side))
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            bg_col = QColor(pal["inset"] if enabled else pal["panel"])
+            painter.fillRect(bx, by, s, s, bg_col)
+            # Outer bevel (top/left dark, bottom/right bright)
+            c_out_lo = QColor("#808080" if rmode == "light" else "#121418")
+            c_out_hi = QColor("#FFFFFF" if rmode == "light" else "#494F5C")
+            c_in_lo = QColor("#404040" if rmode == "light" else "#0A0B0E")
+            c_in_hi = QColor("#D4D0C8" if rmode == "light" else "#353A45")
+            painter.fillRect(bx, by, s, 1, c_out_lo)
+            painter.fillRect(bx, by, 1, s, c_out_lo)
+            painter.fillRect(bx, by + s - 1, s, 1, c_out_hi)
+            painter.fillRect(bx + s - 1, by, 1, s, c_out_hi)
+            painter.fillRect(bx + 1, by + 1, s - 2, 1, c_in_lo)
+            painter.fillRect(bx + 1, by + 1, 1, s - 2, c_in_lo)
+            painter.fillRect(bx + 1, by + s - 2, s - 2, 1, c_in_hi)
+            painter.fillRect(bx + s - 2, by + 1, 1, s - 2, c_in_hi)
+            if checked:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                chk_col = QColor("#000000" if rmode == "light" else "#F2F5FA")
+                pen = QPen(chk_col, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+                painter.setPen(pen)
+                path = QPainterPath()
+                path.moveTo(bx + s * 0.24, by + s * 0.52)
+                path.lineTo(bx + s * 0.43, by + s * 0.72)
+                path.lineTo(bx + s * 0.78, by + s * 0.30)
+                painter.drawPath(path)
+
+        elif self._theme_style == "macos26":
+            # Authentic Apple iOS / macOS capsule toggle
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            tw, th = min(rect.width(), 34.0), min(rect.height(), 20.0)
+            tx = rect.center().x() - tw / 2.0
+            ty = rect.center().y() - th / 2.0
+            track = QRectF(tx, ty, tw, th)
+            rad = th / 2.0
+
+            if checked:
+                on_hex = self._custom_accent if self._custom_accent else ("#34C759" if rmode == "light" else "#30D158")
+                trk_col = QColor(shade_hex_color(on_hex, 0.94) if hovered else on_hex)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(trk_col))
+                painter.drawRoundedRect(track, rad, rad)
+            else:
+                off_col = QColor("#DCDCE2" if (rmode == "light" and hovered) else ("#E5E5EA" if rmode == "light" else ("#58585B" if hovered else "#48484A")))
+                bdr_col = QColor(0, 0, 0, 20) if rmode == "light" else QColor(255, 255, 255, 24)
+                painter.setPen(QPen(bdr_col, 1.0))
+                painter.setBrush(QBrush(off_col))
+                painter.drawRoundedRect(track.adjusted(0.5, 0.5, -0.5, -0.5), rad, rad)
+
+            pad = 2.0
+            knob_d = th - pad * 2.0
+            knob_on_left = rtl if checked else (not rtl)
+            kx = (tx + pad) if knob_on_left else (tx + tw - pad - knob_d)
+            ky = ty + pad
+            # Subtle Apple thumb shadow
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(QColor(0, 0, 0, 38 if rmode == "light" else 70)))
+            painter.drawEllipse(QRectF(kx, ky + 0.8, knob_d, knob_d))
+            # Crisp white thumb
+            painter.setBrush(QBrush(QColor("#FFFFFF")))
+            painter.drawEllipse(QRectF(kx, ky, knob_d, knob_d))
+
+        else:
+            # Windows 11 Fluent toggle (system_win, win_copy, win11)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            tw, th = min(rect.width(), 36.0), min(rect.height(), 18.0)
+            tx = rect.center().x() - tw / 2.0
+            ty = rect.center().y() - th / 2.0
+            track = QRectF(tx, ty, tw, th)
+            rad = th / 2.0
+            pad = 4.0
+            knob_d = th - pad * 2.0  # 10px thumb inside 18px capsule
+            knob_on_left = rtl if checked else (not rtl)
+            kx = (tx + pad) if knob_on_left else (tx + tw - pad - knob_d)
+            ky = ty + pad
+
+            if checked:
+                acc_hex = pal["accent"]
+                fill_hex = shade_hex_color(acc_hex, 0.90 if rmode == "light" else 1.10) if hovered else acc_hex
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(QColor(fill_hex)))
+                painter.drawRoundedRect(track, rad, rad)
+                painter.setBrush(QBrush(QColor(pal["accent_fg"])))
+                painter.drawEllipse(QRectF(kx, ky, knob_d, knob_d))
+            else:
+                stroke_col = QColor("#1F1F1F" if (rmode == "light" and hovered) else ("#5F5F5F" if rmode == "light" else ("#E0E0E0" if hovered else "#A8A8A8")))
+                fill_col = QColor(0, 0, 0, 12) if (rmode == "light" and hovered) else (QColor(255, 255, 255, 16) if (rmode == "dark" and hovered) else QColor(0, 0, 0, 0))
+                painter.setPen(QPen(stroke_col, 1.5))
+                painter.setBrush(QBrush(fill_col))
+                painter.drawRoundedRect(track.adjusted(0.75, 0.75, -0.75, -0.75), rad - 0.75, rad - 0.75)
+                dot_col = QColor("#1F1F1F" if (rmode == "light" and hovered) else ("#5F5F5F" if rmode == "light" else ("#FFFFFF" if hovered else "#C6C6C6")))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(dot_col))
+                painter.drawEllipse(QRectF(kx, ky, knob_d, knob_d))
+
+        painter.restore()
+
+
+_APP_PROXY_STYLE: FlashCopierProxyStyle | None = None
+
+
+def sync_app_proxy_style(config: AppConfig) -> None:
+    """Install/update the singleton FlashCopierProxyStyle on the QApplication."""
+    global _APP_PROXY_STYLE
+    app = QApplication.instance()
+    if not isinstance(app, QApplication):
+        return
+    if _APP_PROXY_STYLE is None:
+        _APP_PROXY_STYLE = FlashCopierProxyStyle(app.style())
+        app.setStyle(_APP_PROXY_STYLE)
+    _APP_PROXY_STYLE.set_theme(config.theme_style, config.theme_mode, config.custom_accent_color)
 
 
 def build_qss(style: ThemeStyle, mode: ThemeMode, custom_accent: str = "") -> str:
@@ -543,11 +723,11 @@ def build_qss(style: ThemeStyle, mode: ThemeMode, custom_accent: str = "") -> st
         }}
         """
 
-    elif style == "system_win":
-        # System (Authentic Win11 Fluent 2 — Native OS Window Chrome, Monochrome + Live Accent)
+    elif style in ("system_win", "win_copy"):
+        # System (Win11 Fluent 2) & Windows Copy (Authentic Explorer Copy Mimic) — Native OS Window Chrome
         win_rad = 0
-        card_rad = 7
-        ctrl_rad = 5
+        card_rad = 4 if style == "win_copy" else 7
+        ctrl_rad = 3 if style == "win_copy" else 5
         font_family = '"Segoe UI Variable", "Segoe UI", sans-serif'
         font_size = 13
         if resolved_mode == "light":
@@ -910,21 +1090,7 @@ def build_qss(style: ThemeStyle, mode: ThemeMode, custom_accent: str = "") -> st
     QCheckBox {{
         background: transparent;
         color: {fg};
-        spacing: 6px;
-    }}
-    QCheckBox::indicator {{
-        width: 15px;
-        height: 15px;
-        border: 1.5px solid {border};
-        border-radius: {0 if style == "classic" else 4}px;
-        background-color: {inset};
-    }}
-    QCheckBox::indicator:hover {{
-        border-color: {accent};
-    }}
-    QCheckBox::indicator:checked {{
-        background-color: {accent};
-        border-color: {accent};
+        spacing: 8px;
     }}
     QScrollArea, QScrollArea > QWidget > QWidget, QWidget#qt_scrollarea_viewport {{
         background-color: transparent;
@@ -1056,7 +1222,7 @@ class _FramelessShellMixin:
     ) -> tuple[QVBoxLayout, QFrame, QLabel]:
         self._shell_resizable = resizable
         self._show_min_max = show_min_max
-        self._is_native_chrome = config.theme_style == "system_win"
+        self._is_native_chrome = config.theme_style in ("system_win", "win_copy")
         self._shadow_margin = 0 if self._is_native_chrome else (4 if config.theme_style == "classic" else 8)
         self._drag_cursor_origin: QPoint | None = None
         self._drag_win_origin: QPoint | None = None
@@ -1207,8 +1373,8 @@ class _FramelessShellMixin:
         return content_lay, self._shell, self._title_lbl
 
     def _rebuild_window_chrome(self: QWidget, config: AppConfig) -> None:
-        """Dynamically switch between native OS chrome (system_win) and custom frameless chrome live."""
-        want_native = config.theme_style == "system_win"
+        """Dynamically switch between native OS chrome (system_win/win_copy) and custom frameless chrome live."""
+        want_native = config.theme_style in ("system_win", "win_copy")
         if want_native == self._is_native_chrome:
             return
         was_visible = self.isVisible()
@@ -1275,11 +1441,15 @@ class _FramelessShellMixin:
         qpal.setColor(QPalette.ColorRole.ButtonText, QColor(pal_dict["btn_fg"]))
         qpal.setColor(QPalette.ColorRole.Highlight, QColor(pal_dict["select_bg"]))
         qpal.setColor(QPalette.ColorRole.HighlightedText, QColor(pal_dict["select_fg"]))
+        sync_app_proxy_style(config)
         app = QApplication.instance()
         if isinstance(app, QApplication):
             app.setPalette(qpal)
         self.setPalette(qpal)
         self.setStyleSheet(build_qss(config.theme_style, config.theme_mode, config.custom_accent_color))
+        for chk in self.findChildren(QCheckBox):
+            chk.updateGeometry()
+            chk.update()
 
         popup_qss = (
             f"QListView, QAbstractItemView {{ background-color: {pal_dict['card']}; color: {pal_dict['fg']}; "

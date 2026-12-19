@@ -46,6 +46,7 @@ from tray import (
     ID_CANCEL_ALL,
     ID_CONFIG,
     ID_EXIT,
+    ID_FTP_COPY,
     ID_HELP,
     ID_NEW_COPY,
     ID_NEW_MOVE,
@@ -55,6 +56,7 @@ from tray import (
     ID_TOGGLE_ACTIVATE,
     Win32TrayIcon,
 )
+from ftp_dialogs import FtpTransferWizardDialog
 
 def get_ui_pipe_name() -> str:
     raw = get_win_username() if os.name == "nt" else os.environ.get("USER", "user")
@@ -318,6 +320,8 @@ class MainWindow(QWidget):
             self._new_waiting_task("copy")
         elif cmd == ID_NEW_MOVE:
             self._new_waiting_task("move")
+        elif cmd == ID_FTP_COPY:
+            self._open_ftp_wizard()
         elif cmd == ID_PAUSE_RESUME_ALL:
             self._pause_or_resume_all()
         elif cmd == ID_CANCEL_ALL:
@@ -330,7 +334,12 @@ class MainWindow(QWidget):
             open_help_page()
         elif cmd == ID_ABOUT:
             parent = self._config_dlg if (self._config_dlg is not None and self._config_dlg.isVisible()) else None
-            AboutDialog(parent, self.config_obj.language, config=self.config_obj).exec()
+            AboutDialog(
+                parent,
+                self.config_obj.language,
+                config=self.config_obj,
+                has_active_transfers_fn=self._has_running_transfers,
+            ).exec()
         elif cmd == ID_EXIT:
             self._request_exit_app()
 
@@ -439,6 +448,46 @@ class MainWindow(QWidget):
     def _on_window_spawned(self, win: CopyWindow) -> None:
         if win not in self.tasks:
             self.tasks.append(win)
+
+    def _open_ftp_wizard(self) -> None:
+        parent = self._config_dlg if (self._config_dlg is not None and self._config_dlg.isVisible()) else None
+        dlg = FtpTransferWizardDialog(parent, self.config_obj)
+        if dlg.exec() and dlg.result_engine is not None:
+            self.launch_custom_engine(dlg.result_engine, dlg.result_title, dlg.result_short_label)
+
+    def launch_custom_engine(self, custom_engine: Any, title: str, short_label: str) -> CopyWindow:
+        if self.config_obj.tabbed_multi_copy and self.tasks:
+            host = self.tasks[0]
+            host.add_transfer(
+                "copy",
+                [],
+                None,
+                custom_engine=custom_engine,
+                custom_title=title,
+                custom_short_label=short_label,
+            )
+            if not self.config_obj.start_minimized:
+                host.showNormal()
+                host.activateWindow()
+            return host
+
+        win = CopyWindow(
+            mode="copy",
+            sources=[],
+            dest_dir=None,
+            config=self.config_obj,
+            on_close_callback=self._on_task_closed,
+            on_finish_action=self._handle_finish_action,
+            on_config_applied=self._on_settings_applied,
+            on_window_spawned=self._on_window_spawned,
+            custom_engine=custom_engine,
+            custom_title=title,
+            custom_short_label=short_label,
+        )
+        self.tasks.append(win)
+        if not self.config_obj.start_minimized:
+            win.show()
+        return win
 
     def _new_waiting_task(self, mode: TaskMode) -> CopyWindow:
         if self.config_obj.tabbed_multi_copy and self.tasks:

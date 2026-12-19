@@ -249,7 +249,7 @@ class ServiceCore:
 
         cmd = req.get("cmd")
         if cmd == "ping":
-            return {"ok": True, "service": SERVICE_NAME, "version": "1.1"}
+            return {"ok": True, "service": SERVICE_NAME, "version": "1.2"}
 
         if cmd == "list_tasks":
             self._prune_finished_tasks()

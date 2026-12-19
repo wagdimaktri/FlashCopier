@@ -1,10 +1,10 @@
-; Inno Setup 6 script for FlashCopier 1.1 (Single native Nuitka binary + LZMA2/ultra64 solid compression + zero-error DLL unlock)
+; Inno Setup 6 script for FlashCopier 1.2 (Single native Nuitka binary + LZMA2/ultra64 solid compression + zero-error DLL unlock)
 [Setup]
 AppId={{B3D94F12-7E21-4C5A-9A11-6F8E2C4D1100}
 AppName=FlashCopier
-AppVersion=1.1
-AppVerName=FlashCopier 1.1
-VersionInfoVersion=1.1.0.0
+AppVersion=1.2
+AppVerName=FlashCopier 1.2
+VersionInfoVersion=1.2.0.0
 AppPublisher=WagMak
 AppPublisherURL=https://github.com/wagdimaktri/FlashCopier
 AppSupportURL=https://github.com/wagdimaktri/FlashCopier/issues
@@ -14,7 +14,7 @@ DefaultGroupName=FlashCopier
 UninstallDisplayIcon={app}\FlashCopier.exe
 SetupIconFile=assets\flashcopier.ico
 OutputDir=dist
-OutputBaseFilename=FlashCopier_1.1_Windows_x64_Setup
+OutputBaseFilename=FlashCopier_1.2_Windows_x64_Setup
 Compression=lzma2/ultra64
 SolidCompression=yes
 LZMAUseSeparateProcess=yes

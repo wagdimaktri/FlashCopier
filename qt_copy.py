@@ -6,7 +6,7 @@ import os
 import subprocess
 import threading
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QDragEnterEvent, QDragMoveEvent, QDropEvent, QKeySequence, QShortcut
@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -67,7 +68,7 @@ from qt_dialogs import (
     show_themed_message,
 )
 from qt_theme import FramelessWindow
-from qt_widgets import QtProgressBar, get_status_badge_qicon, load_qt_icon
+from qt_widgets import QtProgressBar, WinCopySpeedGraphWidget, get_status_badge_qicon, load_qt_icon
 
 
 class _UiInvoker(QObject):
@@ -95,6 +96,9 @@ class CopyTaskPane(QWidget):
         dest_dir: Path | None,
         config: AppConfig,
         start_paused: bool = False,
+        custom_engine: Any = None,
+        custom_title: str = "",
+        custom_short_label: str = "",
     ) -> None:
         super().__init__(host)
         self.host = host
@@ -111,14 +115,22 @@ class CopyTaskPane(QWidget):
         self._row_to_engine_idx: list[int] = []
         self._invoker = _UiInvoker(self)
 
-        self._waiting_mode = (not sources) or (dest_dir is None)
+        self._waiting_mode = (custom_engine is None) and ((not sources) or (dest_dir is None))
         self._staged_sources: list[Path] = list(sources)
         self._staged_dest: Path | None = dest_dir
 
-        if self._waiting_mode:
+        if custom_engine is not None:
+            self.short_label = custom_short_label or "FTP Transfer"
+            self.full_title = custom_title or f"{APP_NAME} {APP_VERSION} — {self.short_label}"
+            self.engine: Any = custom_engine
+            if hasattr(self.engine, "on_collision") and self.engine.on_collision is None:
+                self.engine.on_collision = self._on_collision_bg
+            if hasattr(self.engine, "on_error") and self.engine.on_error is None:
+                self.engine.on_error = self._on_error_bg
+        elif self._waiting_mode:
             self.short_label = f"{'Copy' if mode == 'copy' else 'Move'} ({tr(self.lang, 'st_waiting')})"
             self.full_title = f"{APP_NAME} {APP_VERSION} — {tr(self.lang, 'new_copy' if mode == 'copy' else 'new_move')}"
-            self.engine: CopyEngine | RemoteCopyAdapter = CopyEngine(
+            self.engine = CopyEngine(
                 mode=mode,
                 sources=[],
                 dest_dir=dest_dir or Path.home(),
@@ -166,6 +178,7 @@ class CopyTaskPane(QWidget):
             self.engine.start()
         except Exception:
             if isinstance(self.engine, RemoteCopyAdapter) and dest_dir is not None:
+                # Service IPC failed mid-start: seamlessly fall back to local in-process CopyEngine
                 local_eng = CopyEngine(
                     mode=mode,
                     sources=sources,
@@ -303,10 +316,124 @@ class CopyTaskPane(QWidget):
         pl.addLayout(f_top)
         lay.addWidget(self.prog_card)
 
+        # 1b. Windows Copy Mimic Panel (shown ONLY when theme_style == "win_copy")
+        self.win_copy_panel = QFrame(self)
+        self.win_copy_panel.setObjectName("WinCopyPanel")
+        self.win_copy_panel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        wcl = QVBoxLayout(self.win_copy_panel)
+        wcl.setContentsMargins(10, 8, 10, 8)
+        wcl.setSpacing(6)
+
+        self.wc_headline_lbl = QLabel(self.short_label, self.win_copy_panel)
+        self.wc_headline_lbl.setStyleSheet("font-size: 13px;")
+        self.wc_pct_lbl = QLabel(tr(L, "wc_complete", pct=0), self.win_copy_panel)
+        self.wc_pct_lbl.setStyleSheet("font-size: 19px; font-weight: 400;")
+        wcl.addWidget(self.wc_headline_lbl)
+        wcl.addWidget(self.wc_pct_lbl)
+
+        wc_bar_row = QHBoxLayout()
+        wc_bar_row.setSpacing(6)
+        self.wc_bar = QtProgressBar(self.config_obj, self.win_copy_panel)
+        self.wc_bar.setMinimumHeight(16)
+        self.wc_bar.setMaximumHeight(16)
+        wc_bar_row.addWidget(self.wc_bar, 1)
+
+        self.wc_pause_btn = QPushButton("", self.win_copy_panel)
+        self.wc_pause_btn.setFixedSize(28, 24)
+        self.wc_pause_btn.setIcon(load_qt_icon(25))
+        self.wc_pause_btn.setStyleSheet("padding: 0px;")
+        self.wc_pause_btn.setToolTip(tr(L, "btn_pause"))
+        self.wc_pause_btn.clicked.connect(self._toggle_pause)
+        wc_bar_row.addWidget(self.wc_pause_btn)
+
+        self.wc_cancel_btn = QPushButton("", self.win_copy_panel)
+        self.wc_cancel_btn.setFixedSize(28, 24)
+        self.wc_cancel_btn.setIcon(load_qt_icon(6))
+        self.wc_cancel_btn.setStyleSheet("padding: 0px;")
+        self.wc_cancel_btn.setToolTip(tr(L, "btn_cancel"))
+        self.wc_cancel_btn.clicked.connect(self._on_cancel_clicked)
+        wc_bar_row.addWidget(self.wc_cancel_btn)
+        wcl.addLayout(wc_bar_row)
+
+        # Stage 1 (Default Windows Copy view — Native live green speed graph + Name / Time / Items)
+        self.wc_stage1 = QWidget(self.win_copy_panel)
+        self.wc_stage1.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        s1l = QVBoxLayout(self.wc_stage1)
+        s1l.setContentsMargins(0, 6, 0, 6)
+        s1l.setSpacing(10)
+        self.wc_graph = WinCopySpeedGraphWidget(self.config_obj, self.wc_stage1)
+        self.wc_graph.setFixedHeight(92)
+        self.wc_graph.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        s1l.addWidget(self.wc_graph)
+
+        meta_g = QGridLayout()
+        meta_g.setContentsMargins(0, 0, 0, 0)
+        meta_g.setHorizontalSpacing(12)
+        meta_g.setVerticalSpacing(4)
+        self.wc_name_k = QLabel(tr(L, "wc_name"), self.wc_stage1)
+        self.wc_name_k.setProperty("muted", True)
+        self.wc_name_v = QLabel("", self.wc_stage1)
+        self.wc_time_k = QLabel(tr(L, "wc_time_rem"), self.wc_stage1)
+        self.wc_time_k.setProperty("muted", True)
+        self.wc_time_v = QLabel("--:--:--", self.wc_stage1)
+        self.wc_items_k = QLabel(tr(L, "wc_items_rem"), self.wc_stage1)
+        self.wc_items_k.setProperty("muted", True)
+        self.wc_items_v = QLabel("", self.wc_stage1)
+        meta_g.addWidget(self.wc_name_k, 0, 0)
+        meta_g.addWidget(self.wc_name_v, 0, 1)
+        meta_g.addWidget(self.wc_time_k, 1, 0)
+        meta_g.addWidget(self.wc_time_v, 1, 1)
+        meta_g.addWidget(self.wc_items_k, 2, 0)
+        meta_g.addWidget(self.wc_items_v, 2, 1)
+        meta_g.setColumnStretch(1, 1)
+        s1l.addLayout(meta_g)
+        wcl.addWidget(self.wc_stage1)
+
+        # Stage 2 (More details — FlashCopier Skip + 3 quick toggles bar)
+        self.wc_stage2 = QFrame(self.win_copy_panel)
+        self.wc_stage2.setProperty("card", True)
+        s2l = QHBoxLayout(self.wc_stage2)
+        s2l.setContentsMargins(8, 5, 8, 5)
+        s2l.setSpacing(10)
+        self.wc_skip_btn = QPushButton(tr(L, "btn_skip"), self.wc_stage2)
+        self.wc_skip_btn.setIcon(load_qt_icon(19))
+        self.wc_skip_btn.clicked.connect(lambda: self.engine.skip_current())
+        s2l.addWidget(self.wc_skip_btn)
+
+        self.wc_topmost_chk = QCheckBox(tr(L, "always_on_top"), self.wc_stage2)
+        self.wc_topmost_chk.setChecked(self.config_obj.always_on_top)
+        self.wc_topmost_chk.toggled.connect(self.host.set_always_on_top)
+        s2l.addWidget(self.wc_topmost_chk)
+
+        self.wc_sound_chk = QCheckBox(tr(L, "finish_sound"), self.wc_stage2)
+        self.wc_sound_chk.setChecked(self.config_obj.play_finish_sound)
+        self.wc_sound_chk.setToolTip(tr(L, "finish_sound_hover"))
+        self.wc_sound_chk.toggled.connect(self._on_sound_toggled)
+        s2l.addWidget(self.wc_sound_chk)
+
+        self.wc_bad_disk_chk = QCheckBox(tr(L, "bad_disk_recovery"), self.wc_stage2)
+        self.wc_bad_disk_chk.setChecked(self.engine.bad_disk_recovery)
+        self.wc_bad_disk_chk.setToolTip(tr(L, "bad_disk_hover"))
+        self.wc_bad_disk_chk.toggled.connect(self._on_bad_disk_toggled)
+        s2l.addWidget(self.wc_bad_disk_chk)
+        s2l.addStretch(1)
+        wcl.addWidget(self.wc_stage2)
+
+        wc_foot = QHBoxLayout()
+        wc_foot.setContentsMargins(0, 4, 0, 0)
+        self.wc_ext_btn = QPushButton(f"{tr(L, 'wc_ext_options')} ▾", self.win_copy_panel)
+        self.wc_ext_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.wc_ext_btn.clicked.connect(self.host.toggle_wc_extended)
+        wc_foot.addWidget(self.wc_ext_btn)
+        wc_foot.addStretch(1)
+        wcl.addLayout(wc_foot)
+
+        lay.addWidget(self.win_copy_panel)
+
         # 2. Inner Tabs: Copy list | Files log | Options
         self.tabs = QTabWidget(self)
         self.tabs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.tabs.setMinimumHeight(200)
+        self.tabs.setMinimumHeight(160)
         self._build_copylist_tab()
         self._build_errors_tab()
         self._build_options_tab()
@@ -314,6 +441,7 @@ class CopyTaskPane(QWidget):
         lay.addWidget(self.tabs, 1)
 
         self._sync_extra_row()
+        self._sync_theme_layout()
 
     @staticmethod
     def _is_cross_drive(sources: list[Path], dest_dir: Path) -> bool:
@@ -519,11 +647,6 @@ class CopyTaskPane(QWidget):
 
         right = QVBoxLayout()
         vbar = QHBoxLayout()
-        self.files_check_chk = QCheckBox(tr(L, "files_check"), w)
-        self.files_check_chk.setChecked(self.config_obj.visual_verification_badges)
-        self.files_check_chk.toggled.connect(self._on_files_check_toggled)
-        vbar.addWidget(self.files_check_chk)
-
         self.verify_summary_lbl = QLabel("", w)
         self.verify_summary_lbl.setProperty("muted", True)
         vbar.addWidget(self.verify_summary_lbl)
@@ -673,18 +796,36 @@ class CopyTaskPane(QWidget):
         if isinstance(self.engine, RemoteCopyAdapter):
             self.engine.sync_items_enabled = self.host.is_unfolded and (self.tabs.currentIndex() in (0, 1))
 
+    def _sync_theme_layout(self) -> None:
+        is_wc = self.config_obj.theme_style == "win_copy"
+        self.prog_card.setVisible(not is_wc)
+        self.win_copy_panel.setVisible(is_wc)
+        if is_wc:
+            ext = self.host.is_wc_extended or self._waiting_mode
+            self.wc_stage1.setVisible(True)
+            self.wc_stage2.setVisible(ext)
+            self.tabs.setVisible(ext)
+            self.wc_ext_btn.setVisible(not self._waiting_mode)
+            self.wc_ext_btn.setText(
+                f"{tr(self.lang, 'wc_hide_options')} ▴" if ext else f"{tr(self.lang, 'wc_ext_options')} ▾"
+            )
+            self.win_copy_panel.adjustSize()
+            self.win_copy_panel.updateGeometry()
+        else:
+            self.tabs.setVisible(self.host.is_unfolded)
+
     def set_folded(self, folded: bool) -> None:
         if folded:
             self.tabs.hide()
             self.fold_btn.setText(tr(self.lang, "btn_unfold"))
             self.fold_btn.setIcon(load_qt_icon(24))
         else:
-            self.tabs.show()
             self.fold_btn.setText(tr(self.lang, "btn_fold"))
             self.fold_btn.setIcon(load_qt_icon(23))
-            if not self._waiting_mode:
+            if not self._waiting_mode and (self.config_obj.theme_style != "win_copy" or self.host.is_wc_extended):
                 self._refresh_list_table(force=True)
                 self._refresh_error_table(force=True)
+        self._sync_theme_layout()
         self._sync_remote_list_flag()
 
     def refresh_theme(self) -> None:
@@ -692,13 +833,24 @@ class CopyTaskPane(QWidget):
         self.lang = self.config_obj.language
         self.gg_all.apply_config(self.config_obj)
         self.gg_file.apply_config(self.config_obj)
-        self.topmost_chk.blockSignals(True)
-        self.topmost_chk.setChecked(self.config_obj.always_on_top)
-        self.topmost_chk.blockSignals(False)
+        self.wc_bar.apply_config(self.config_obj)
+        self.wc_graph.apply_config(self.config_obj)
+        for chk in (self.topmost_chk, self.wc_topmost_chk):
+            chk.blockSignals(True)
+            chk.setChecked(self.config_obj.always_on_top)
+            chk.blockSignals(False)
+        for chk in (self.sound_chk, self.wc_sound_chk):
+            chk.blockSignals(True)
+            chk.setChecked(self.config_obj.play_finish_sound)
+            chk.blockSignals(False)
+        self._sync_theme_layout()
         if self._poll_timer.isActive():
             self._poll_timer.setInterval(max(25, self.config_obj.ui_update_interval_ms))
         if lang_changed:
             self._apply_language_live()
+        elif not self._waiting_mode:
+            self._refresh_list_table(force=True)
+            self._refresh_error_table(force=True)
 
     def _apply_language_live(self) -> None:
         L = self.lang
@@ -708,12 +860,22 @@ class CopyTaskPane(QWidget):
         else:
             self.pause_btn.setText(tr(L, "btn_resume" if self.engine.is_paused else "btn_pause"))
         self.skip_btn.setText(tr(L, "btn_skip"))
+        self.wc_skip_btn.setText(tr(L, "btn_skip"))
         self.cancel_btn.setText(tr(L, "btn_cancel"))
         self.topmost_chk.setText(tr(L, "always_on_top"))
+        self.wc_topmost_chk.setText(tr(L, "always_on_top"))
         self.sound_chk.setText(tr(L, "finish_sound"))
         self.sound_chk.setToolTip(tr(L, "finish_sound_hover"))
+        self.wc_sound_chk.setText(tr(L, "finish_sound"))
+        self.wc_sound_chk.setToolTip(tr(L, "finish_sound_hover"))
         self.bad_disk_chk.setText(tr(L, "bad_disk_recovery"))
         self.bad_disk_chk.setToolTip(tr(L, "bad_disk_hover"))
+        self.wc_bad_disk_chk.setText(tr(L, "bad_disk_recovery"))
+        self.wc_bad_disk_chk.setToolTip(tr(L, "bad_disk_hover"))
+        self.wc_name_k.setText(tr(L, "wc_name"))
+        self.wc_time_k.setText(tr(L, "wc_time_rem"))
+        self.wc_items_k.setText(tr(L, "wc_items_rem"))
+        self._sync_theme_layout()
         self.tabs.setTabText(0, tr(L, "tab_copylist"))
         self.tabs.setTabText(1, tr(L, "tab_fileslog"))
         self.tabs.setTabText(2, tr(L, "tab_options"))
@@ -722,7 +884,6 @@ class CopyTaskPane(QWidget):
         self.err_tbl.setHorizontalHeaderLabels(
             [tr(L, "col_status"), tr(L, "col_source"), tr(L, "col_size"), tr(L, "col_dest"), tr(L, "col_details")]
         )
-        self.files_check_chk.setText(tr(L, "files_check"))
         for k, tkey in (("all", "flt_all"), ("done", "flt_done"), ("stopped", "flt_stopped"), ("skipped", "flt_skipped")):
             self._filter_btns[k].setText(tr(L, tkey))
         if self._waiting_mode:
@@ -735,9 +896,17 @@ class CopyTaskPane(QWidget):
     def _on_sound_toggled(self, checked: bool) -> None:
         self.config_obj.play_finish_sound = checked
         self.config_obj.save()
+        for chk in (self.sound_chk, self.wc_sound_chk):
+            chk.blockSignals(True)
+            chk.setChecked(checked)
+            chk.blockSignals(False)
 
     def _on_bad_disk_toggled(self, checked: bool) -> None:
         self.engine.bad_disk_recovery = checked
+        for chk in (self.bad_disk_chk, self.wc_bad_disk_chk):
+            chk.blockSignals(True)
+            chk.setChecked(checked)
+            chk.blockSignals(False)
 
     def _on_cancel_clicked(self) -> None:
         if not self._waiting_mode and not self.engine.is_finished:
@@ -784,6 +953,9 @@ class CopyTaskPane(QWidget):
         paused = self.engine.toggle_pause()
         self.pause_btn.setText(tr(self.lang, "btn_resume" if paused else "btn_pause"))
         self.pause_btn.setIcon(load_qt_icon(26 if paused else 25))
+        self.wc_pause_btn.setIcon(load_qt_icon(26 if paused else 25))
+        self.wc_pause_btn.setToolTip(tr(self.lang, "btn_resume" if paused else "btn_pause"))
+        self.wc_bar.set_paused(paused)
 
     def _apply_speed(self) -> None:
         self.engine.speed_limit_enabled = self.spd_chk.isChecked()
@@ -805,12 +977,6 @@ class CopyTaskPane(QWidget):
         c.default_copy_end = self.engine.copy_end_action
         c.save()
         show_themed_message(self.host, APP_NAME, tr(self.lang, "save_defaults_msg"), self.config_obj)
-
-    def _on_files_check_toggled(self, checked: bool) -> None:
-        self.config_obj.visual_verification_badges = checked
-        self.config_obj.save()
-        self._refresh_list_table(force=True)
-        self._refresh_error_table(force=True)
 
     def _set_filter(self, key: str) -> None:
         self._verify_filter = key
@@ -947,7 +1113,7 @@ class CopyTaskPane(QWidget):
             tuple(str(it.source) for _, it in pending_items[:40]),
             self._sort_col,
             self._sort_asc,
-            self.files_check_chk.isChecked(),
+            (self.config_obj.theme_style, self.config_obj.theme_mode, self.config_obj.custom_accent_color),
             self.lang,
         )
         if not force and sig == self._last_items_sig:
@@ -974,8 +1140,8 @@ class CopyTaskPane(QWidget):
             elif col == 3:
                 indexed.sort(key=lambda p: str(p[1].dest).lower(), reverse=not self._sort_asc)
 
-        show_badges = self.files_check_chk.isChecked()
-        unit = self.config_obj.size_unit
+        c = self.config_obj
+        unit = c.size_unit
         visible_rows = indexed[:250]
         self.list_tbl.setUpdatesEnabled(False)
         try:
@@ -984,9 +1150,8 @@ class CopyTaskPane(QWidget):
             for row, (eng_idx, it) in enumerate(visible_rows):
                 self._row_to_engine_idx.append(eng_idx)
                 badge_lbl, _bkt = self._status_display(it.status)
-                st_item = QTableWidgetItem(badge_lbl if show_badges else it.status.capitalize())
-                if show_badges:
-                    st_item.setIcon(get_status_badge_qicon(it.status))
+                st_item = QTableWidgetItem(badge_lbl)
+                st_item.setIcon(get_status_badge_qicon(it.status, c.theme_style, c.theme_mode, c.custom_accent_color))
                 src_s = str(it.source)
                 dst_s = str(it.dest)
                 src_item = QTableWidgetItem(src_s)
@@ -1023,7 +1188,9 @@ class CopyTaskPane(QWidget):
             len(errs),
             str(processed[-1].source) if processed else "",
             self._verify_filter,
-            self.files_check_chk.isChecked(),
+            self.config_obj.theme_style,
+            self.config_obj.theme_mode,
+            self.config_obj.custom_accent_color,
             self.lang,
         )
         if not force and sig == self._last_log_sig:
@@ -1044,17 +1211,16 @@ class CopyTaskPane(QWidget):
         else:
             filtered = processed
 
-        show_badges = self.files_check_chk.isChecked()
-        unit = self.config_obj.size_unit
+        c = self.config_obj
+        unit = c.size_unit
         visible_rows = filtered[-250:] if len(filtered) > 250 else filtered
         self.err_tbl.setUpdatesEnabled(False)
         try:
             self.err_tbl.setRowCount(len(visible_rows))
             for r, it in enumerate(visible_rows):
                 badge_lbl, _bkt = self._status_display(it.status)
-                st_item = QTableWidgetItem(badge_lbl if show_badges else it.status.capitalize())
-                if show_badges:
-                    st_item.setIcon(get_status_badge_qicon(it.status))
+                st_item = QTableWidgetItem(badge_lbl)
+                st_item.setIcon(get_status_badge_qicon(it.status, c.theme_style, c.theme_mode, c.custom_accent_color))
                 sz_item = QTableWidgetItem(format_bytes(it.size, unit))
                 sz_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 detail = err_by_target.get(str(it.source), "") or err_by_target.get(str(it.dest), "")
@@ -1115,8 +1281,29 @@ class CopyTaskPane(QWidget):
         self.gg_file.set_progress(f_bytes if f_total > 0 else (100 if state == "done" else 0), max(1, f_total) if f_total > 0 else 100)
         self.speed_lbl.setText(format_speed(spd))
 
-        pct = int((t_bytes / t_total) * 100) if t_total > 0 else (100 if state == "done" else 0)
+        pct = int(round((t_bytes / t_total) * 100)) if t_total > 0 else (100 if state == "done" else 0)
         self.host.update_pane_tab_title(self, f"{self.short_label} ({pct}%)")
+
+        # Update Windows Copy Mimic widgets
+        is_paused = self.engine.is_paused
+        spd_txt = format_speed(0.0 if is_paused else spd)
+        self.wc_bar.set_paused(is_paused)
+        self.wc_bar.set_progress(t_bytes if t_total > 0 else (100 if state == "done" else 0), max(1, t_total) if t_total > 0 else 100, "")
+        if is_paused:
+            self.wc_pct_lbl.setText(tr(self.lang, "wc_paused_pct", pct=pct))
+        elif spd > 0:
+            self.wc_pct_lbl.setText(tr(self.lang, "wc_complete_speed", pct=pct, speed=spd_txt))
+        else:
+            self.wc_pct_lbl.setText(tr(self.lang, "wc_complete", pct=pct))
+        rem_items = max(0, tot_files - cur_idx)
+        rem_bytes = max(0, t_total - t_bytes)
+        dest_short = Path(c_dst).parent.name if c_dst else (Path(self.engine.dest_dir).name or str(self.engine.dest_dir))
+        verb = "Moving" if self.mode == "move" else "Copying"
+        self.wc_headline_lbl.setText(f"{verb} {tot_files} items → {dest_short}" if tot_files else self.short_label)
+        self.wc_name_v.setText(cur_name or l_fld)
+        self.wc_time_v.setText(format_duration(eta))
+        self.wc_items_v.setText(f"{rem_items} ({format_bytes(rem_bytes, unit)})")
+        self.wc_graph.push_sample(spd, tr(self.lang, "wc_speed", speed=spd_txt), paused=is_paused)
 
         self._sync_remote_list_flag()
         self._refresh_list_table()
@@ -1129,6 +1316,8 @@ class CopyTaskPane(QWidget):
             self._refresh_error_table(force=True)
             self.pause_btn.setEnabled(False)
             self.skip_btn.setEnabled(False)
+            self.wc_pause_btn.setEnabled(False)
+            self.wc_skip_btn.setEnabled(False)
 
             end_act = self.engine.copy_end_action
             self._save_extra_inputs()
@@ -1185,6 +1374,8 @@ class CopyTaskPane(QWidget):
                 self.tabs.setCurrentIndex(1)
                 if not self.host.is_unfolded:
                     self.host.toggle_fold()
+                if self.config_obj.theme_style == "win_copy" and not self.host.is_wc_extended:
+                    self.host.toggle_wc_extended()
 
     def _ask_on_ui(self, fn: Callable[[], object]) -> object:
         ev = threading.Event()
@@ -1248,6 +1439,9 @@ class CopyWindow(FramelessWindow):
         on_window_spawned: Callable[["CopyWindow"], None] | None = None,
         start_paused: bool = False,
         existing_pane: CopyTaskPane | None = None,
+        custom_engine: Any = None,
+        custom_title: str = "",
+        custom_short_label: str = "",
     ) -> None:
         super().__init__(None)
         self.config_obj = config
@@ -1259,7 +1453,8 @@ class CopyWindow(FramelessWindow):
         self._on_window_spawned = on_window_spawned
         self._panes: list[CopyTaskPane] = []
         self._unfolded = True
-        self._unfolded_height = max(520, config.window_height)
+        self._wc_extended = False
+        self._unfolded_height = max(560, config.window_height)
 
         self._root_lay, _, self._title_lbl_ref = self._init_frameless_shell(
             f"{APP_NAME} {APP_VERSION}", config, resizable=True, always_on_top=bool(config.always_on_top)
@@ -1285,10 +1480,24 @@ class CopyWindow(FramelessWindow):
         if existing_pane is not None:
             self.attach_pane(existing_pane)
         else:
-            self.add_transfer(mode, sources, dest_dir, start_paused=start_paused)
+            self.add_transfer(
+                mode,
+                sources,
+                dest_dir,
+                start_paused=start_paused,
+                custom_engine=custom_engine,
+                custom_title=custom_title,
+                custom_short_label=custom_short_label,
+            )
 
         is_waiting = bool(self._panes and self._panes[0]._waiting_mode)
-        if config.start_compact and not is_waiting:
+        if config.theme_style == "win_copy" and not is_waiting:
+            self._unfolded = True
+            self._wc_extended = False
+            for p in self._panes:
+                p.set_folded(False)
+            self._apply_wc_stage1_height()
+        elif config.start_compact and not is_waiting:
             self._unfolded = True
             self.toggle_fold()
         else:
@@ -1303,6 +1512,10 @@ class CopyWindow(FramelessWindow):
     @property
     def is_unfolded(self) -> bool:
         return self._unfolded
+
+    @property
+    def is_wc_extended(self) -> bool:
+        return self._wc_extended
 
     @property
     def engine(self) -> CopyEngine | RemoteCopyAdapter:
@@ -1338,8 +1551,21 @@ class CopyWindow(FramelessWindow):
         sources: list[Path],
         dest_dir: Path | None,
         start_paused: bool = False,
+        custom_engine: Any = None,
+        custom_title: str = "",
+        custom_short_label: str = "",
     ) -> CopyTaskPane:
-        pane = CopyTaskPane(self, mode, sources, dest_dir, self.config_obj, start_paused=start_paused)
+        pane = CopyTaskPane(
+            self,
+            mode,
+            sources,
+            dest_dir,
+            self.config_obj,
+            start_paused=start_paused,
+            custom_engine=custom_engine,
+            custom_title=custom_title,
+            custom_short_label=custom_short_label,
+        )
         if pane._waiting_mode and not self._unfolded:
             self.toggle_fold()
         pane.set_folded(not self._unfolded)
@@ -1435,9 +1661,10 @@ class CopyWindow(FramelessWindow):
         self.config_obj.save()
         self.apply_always_on_top(checked)
         for p in self._panes:
-            p.topmost_chk.blockSignals(True)
-            p.topmost_chk.setChecked(checked)
-            p.topmost_chk.blockSignals(False)
+            for chk in (p.topmost_chk, p.wc_topmost_chk):
+                chk.blockSignals(True)
+                chk.setChecked(checked)
+                chk.blockSignals(False)
 
     def on_embedded_config_applied(self) -> None:
         self.refresh_theme()
@@ -1453,18 +1680,40 @@ class CopyWindow(FramelessWindow):
         self.apply_always_on_top(bool(self.config_obj.always_on_top))
         for p in self._panes:
             p.refresh_theme()
+        if not self._unfolded:
+            self._apply_folded_height()
+        elif self.config_obj.theme_style == "win_copy" and not self._wc_extended:
+            self._apply_wc_stage1_height()
 
     def _apply_folded_height(self) -> None:
         p = self.active_pane()
+        if self.config_obj.theme_style == "win_copy":
+            self._apply_wc_stage1_height()
+            return
         card_h = max(210, p.prog_card.sizeHint().height()) if p is not None else 220
         tb_h = 0 if self._is_native_chrome else self._title_bar.height()
         tab_h = self.transfer_tabs.tabBar().sizeHint().height() + 8 if len(self._panes) > 1 else 0
         compact_h = tb_h + card_h + tab_h + (28 if self._is_native_chrome else 44)
+        self.setMaximumHeight(16777215)
         self.setMinimumHeight(compact_h)
-        self.setMaximumHeight(compact_h)
         self.resize(max(620, self.width()), compact_h)
 
+    def _apply_wc_stage1_height(self) -> None:
+        p = self.active_pane()
+        if p is not None and p.layout() is not None:
+            p.layout().activate()
+        card_h = max(315, p.win_copy_panel.sizeHint().height()) if p is not None else 325
+        tb_h = 0 if self._is_native_chrome else self._title_bar.height()
+        tab_h = self.transfer_tabs.tabBar().sizeHint().height() + 8 if len(self._panes) > 1 else 0
+        st1_h = tb_h + card_h + tab_h + 26
+        self.setMaximumHeight(16777215)
+        self.setMinimumHeight(st1_h)
+        self.resize(max(600, self.width()), st1_h)
+
     def toggle_fold(self) -> None:
+        if self.config_obj.theme_style == "win_copy":
+            self.toggle_wc_extended()
+            return
         if self._unfolded:
             self._unfolded_height = max(520, self.height())
             self._unfolded = False
@@ -1478,6 +1727,19 @@ class CopyWindow(FramelessWindow):
                 p.set_folded(False)
             self.setMinimumHeight(500)
             self.resize(max(640, self.width()), max(520, self._unfolded_height))
+
+    def toggle_wc_extended(self) -> None:
+        self._unfolded = True
+        self._wc_extended = not self._wc_extended
+        for p in self._panes:
+            p.set_folded(False)
+        self.setMaximumHeight(16777215)
+        if self._wc_extended:
+            self.setMinimumHeight(620)
+            self.resize(max(650, self.width()), max(680, self._unfolded_height))
+        else:
+            self._unfolded_height = max(680, self.height())
+            self._apply_wc_stage1_height()
 
     # ------------------------------------------------------------------ drag & drop
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # type: ignore[override]

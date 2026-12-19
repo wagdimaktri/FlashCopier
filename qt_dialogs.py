@@ -164,7 +164,7 @@ class CustomRenameDialog(FramelessDialog):
 
 
 class CollisionDialog(FramelessDialog):
-    """File collision dialog with fast non-locking hover sub-option menus."""
+    """File collision dialog with Windows Copy Option C layout (when win_copy active) or fast hover menus."""
 
     def __init__(
         self,
@@ -183,6 +183,31 @@ class CollisionDialog(FramelessDialog):
         self.dest = dest
         self.decision = CollisionDecision(action="cancel", always=False)
 
+        try:
+            src_st = item.source.stat()
+            src_size = src_st.st_size
+            src_mtime = src_st.st_mtime
+            src_mt = datetime.fromtimestamp(src_mtime).strftime("%Y-%m-%d %H:%M:%S")
+        except OSError:
+            src_size = item.size
+            src_mtime = 0.0
+            src_mt = "—"
+
+        try:
+            dst_st = dest.stat()
+            dst_size = dst_st.st_size
+            dst_mtime = dst_st.st_mtime
+            dst_mt = datetime.fromtimestamp(dst_mtime).strftime("%Y-%m-%d %H:%M:%S")
+        except OSError:
+            dst_size = 0
+            dst_mtime = 0.0
+            dst_mt = "—"
+
+        if cfg.theme_style == "win_copy":
+            self._build_win_copy_ui(lang, unit_mode, cfg, src_size, src_mtime, src_mt, dst_size, dst_mtime, dst_mt)
+            self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+            return
+
         lay, _, _ = self._init_frameless_shell(
             f"{APP_NAME}{tr(lang, 'collision_title')}", cfg, resizable=False, show_min_max=False
         )
@@ -199,15 +224,10 @@ class CollisionDialog(FramelessDialog):
         name_lbl.setStyleSheet("font-weight: 700; font-size: 14px;")
         clay.addWidget(name_lbl)
 
-        src_st = item.source.stat()
-        dst_st = dest.stat()
-        src_mt = datetime.fromtimestamp(src_st.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
-        dst_mt = datetime.fromtimestamp(dst_st.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
-
         mod = tr(lang, "modified_lbl")
-        lbl_from = QLabel(f"{tr(lang, 'from_label')} {format_bytes(src_st.st_size, unit_mode)}, {mod} {src_mt}")
+        lbl_from = QLabel(f"{tr(lang, 'from_label')} {format_bytes(src_size, unit_mode)}, {mod} {src_mt}")
         lbl_from.setProperty("muted", True)
-        lbl_dest = QLabel(f"{tr(lang, 'dest_label')} {format_bytes(dst_st.st_size, unit_mode)}, {mod} {dst_mt}")
+        lbl_dest = QLabel(f"{tr(lang, 'dest_label')} {format_bytes(dst_size, unit_mode)}, {mod} {dst_mt}")
         lbl_dest.setProperty("muted", True)
         clay.addWidget(lbl_from)
         clay.addWidget(lbl_dest)
@@ -256,20 +276,146 @@ class CollisionDialog(FramelessDialog):
         lay.addLayout(brow)
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
 
+    def _build_win_copy_ui(
+        self,
+        lang: str,
+        unit_mode: str,
+        cfg: AppConfig,
+        src_size: int,
+        src_mtime: float,
+        src_mt: str,
+        dst_size: int,
+        dst_mtime: float,
+        dst_mt: str,
+    ) -> None:
+        rmode = resolve_theme_mode(cfg.theme_mode)
+        lay, _, _ = self._init_frameless_shell(
+            tr(lang, "wc_col_title"), cfg, resizable=False, show_min_max=False
+        )
+        self.resize(520, 410)
+
+        head_col = "#0067B8" if rmode == "light" else "#4CC2FF"
+        headline = QLabel(tr(lang, "wc_col_headline", name=self.dest.name), self)
+        headline.setWordWrap(True)
+        headline.setStyleSheet(f"font-size: 15px; font-weight: 600; color: {head_col};")
+        lay.addWidget(headline)
+
+        # Compact Source vs Destination comparison strip
+        cmp_card = QFrame(self)
+        cmp_card.setProperty("card", True)
+        cgl = QGridLayout(cmp_card)
+        cgl.setContentsMargins(10, 8, 10, 8)
+        cgl.setHorizontalSpacing(16)
+        cgl.setVerticalSpacing(2)
+
+        src_newer = src_mtime > 0 and dst_mtime > 0 and (src_mtime - dst_mtime) > 2.0
+        src_head_txt = tr(lang, "from_label").rstrip(":")
+        if src_newer:
+            src_head_txt += f"  ({tr(lang, 'wc_col_newer')})"
+        s_h = QLabel(src_head_txt, cmp_card)
+        s_h.setStyleSheet("font-weight: 700; font-size: 12px;")
+        d_h = QLabel(tr(lang, "dest_label").rstrip(":"), cmp_card)
+        d_h.setStyleSheet("font-weight: 700; font-size: 12px;")
+        s_m = QLabel(f"{format_bytes(src_size, unit_mode)} · {src_mt}", cmp_card)
+        s_m.setProperty("muted", True)
+        d_m = QLabel(f"{format_bytes(dst_size, unit_mode)} · {dst_mt}", cmp_card)
+        d_m.setProperty("muted", True)
+
+        cgl.addWidget(s_h, 0, 0)
+        cgl.addWidget(d_h, 0, 1)
+        cgl.addWidget(s_m, 1, 0)
+        cgl.addWidget(d_m, 1, 1)
+        lay.addWidget(cmp_card)
+
+        self._wc_all_chk = QCheckBox(tr(lang, "wc_col_do_all"), self)
+
+        hov_bg = "#EDF5FC" if rmode == "light" else "#2C3540"
+        hov_bdr = "#99C5EA" if rmode == "light" else "#4CC2FF"
+        fg_col = "#1A1A1A" if rmode == "light" else "#F3F3F3"
+        mut_col = "#5F5F5F" if rmode == "light" else "#B0B0B0"
+        tile_css = (
+            f"QPushButton {{ text-align: left; padding: 8px 12px; border: 1px solid transparent; "
+            f"border-radius: 4px; background: transparent; color: {fg_col}; }}"
+            f"QPushButton:hover {{ background: {hov_bg}; border-color: {hov_bdr}; }}"
+        )
+
+        def _make_tile(icon_idx: int, title_txt: str, sub_txt: str, on_click) -> QPushButton:
+            btn = QPushButton(f"{title_txt}\n{sub_txt}", self)
+            btn.setIcon(load_qt_icon(icon_idx))
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setMinimumHeight(46)
+            btn.setStyleSheet(tile_css)
+            btn.clicked.connect(on_click)
+            _ = mut_col
+            return btn
+
+        def _on_diff() -> None:
+            if self._wc_all_chk.isChecked():
+                self._choose("overwrite_if_different", True)
+            else:
+                self._overwrite_if_diff()
+
+        lay.addWidget(
+            _make_tile(
+                27,
+                tr(lang, "wc_col_rep"),
+                tr(lang, "wc_col_rep_sub"),
+                lambda: self._choose("overwrite", self._wc_all_chk.isChecked()),
+            )
+        )
+        lay.addWidget(_make_tile(27, tr(lang, "wc_col_diff"), tr(lang, "wc_col_diff_sub"), _on_diff))
+        lay.addWidget(
+            _make_tile(
+                20,
+                tr(lang, "wc_col_ren"),
+                tr(lang, "wc_col_ren_sub"),
+                lambda: self._choose("rename_new", self._wc_all_chk.isChecked()),
+            )
+        )
+        lay.addWidget(
+            _make_tile(
+                19,
+                tr(lang, "wc_col_skip"),
+                tr(lang, "wc_col_skip_sub"),
+                lambda: self._choose("skip", self._wc_all_chk.isChecked()),
+            )
+        )
+
+        lay.addStretch(1)
+
+        foot = QHBoxLayout()
+        foot.setSpacing(6)
+        foot.addWidget(self._wc_all_chk, 1)
+
+        b_res = QPushButton(tr(lang, "resume_once"), self)
+        b_res.clicked.connect(lambda: self._choose("resume", self._wc_all_chk.isChecked()))
+        b_cust = QPushButton(tr(lang, "wc_col_custom"), self)
+        b_cust.clicked.connect(self._custom_rename)
+        b_can = QPushButton(tr(lang, "btn_cancel"), self)
+        b_can.clicked.connect(lambda: self._choose("cancel", False))
+
+        foot.addWidget(b_res)
+        foot.addWidget(b_cust)
+        foot.addWidget(b_can)
+        lay.addLayout(foot)
+
     def _choose(self, action: str, always: bool) -> None:
         self.decision = CollisionDecision(action=action, always=always)  # type: ignore[arg-type]
         self.accept()
 
     def _overwrite_if_diff(self) -> None:
-        s_st = self.item.source.stat()
-        d_st = self.dest.stat()
-        same_sz = s_st.st_size == d_st.st_size
-        dt = abs(s_st.st_mtime - d_st.st_mtime)
-        same_mt = dt <= 2.01 or (self._cfg.ignore_fat_dst_shift and abs(dt - 3600.0) <= 2.01)
-        if same_sz and same_mt:
-            self._choose("skip", False)
-        else:
-            self._choose("overwrite", False)
+        try:
+            s_st = self.item.source.stat()
+            d_st = self.dest.stat()
+            same_sz = s_st.st_size == d_st.st_size
+            dt = abs(s_st.st_mtime - d_st.st_mtime)
+            same_mt = dt <= 2.01 or (self._cfg.ignore_fat_dst_shift and abs(dt - 3600.0) <= 2.01)
+            if same_sz and same_mt:
+                self._choose("skip", False)
+                return
+        except OSError:
+            pass
+        self._choose("overwrite", False)
 
     def _custom_rename(self) -> None:
         dlg = CustomRenameDialog(self, self.dest.name, self.lang, config=self._cfg)
@@ -720,6 +866,11 @@ class _ThemePreviewCard(QFrame):
             prog_bg = pal["accent"]
             rad = 8
             prog_rad = 4
+        elif self.style_key == "win_copy":
+            bar_bg = "#FFFFFF" if rmode == "light" else "#191919"
+            prog_bg = pal["accent"]
+            rad = 3
+            prog_rad = 0
         elif self.style_key == "system_win":
             bar_bg = pal["accent"] if rmode == "light" else (shade_hex_color(norm_acc, 0.82) if norm_acc else "#005A9E")
             prog_bg = pal["accent"]
@@ -924,10 +1075,11 @@ class ConfigPanel(QWidget):
         tl = QVBoxLayout(gb_theme)
 
         cards_row = QHBoxLayout()
-        cards_row.setSpacing(8)
+        cards_row.setSpacing(6)
         self._theme_cards: dict[ThemeStyle, _ThemePreviewCard] = {}
         theme_defs: list[tuple[ThemeStyle, str, str]] = [
             ("system_win", tr(L, "theme_sys"), "Native Windows titlebar & accent"),
+            ("win_copy", tr(L, "theme_win_copy"), "Windows Explorer Copy mimic + live speed graph"),
             ("classic", tr(L, "theme_classic"), "0px square corners & 3D bevels"),
             ("win11", tr(L, "theme_win11"), "Deep blue active topbar & underline tabs"),
             ("macos26", tr(L, "theme_mac"), "Frosted glass, traffic-light dots & pills"),
@@ -963,8 +1115,6 @@ class ConfigPanel(QWidget):
         self.toast_chk.setChecked(c.show_finish_toast)
         self.topmost_def_chk = QCheckBox(tr(L, "cfg_topmost_def"), gb_win)
         self.topmost_def_chk.setChecked(c.always_on_top)
-        self.files_chk_def = QCheckBox(tr(L, "cfg_files_chk_def"), gb_win)
-        self.files_chk_def.setChecked(c.visual_verification_badges)
         self.start_min_chk = QCheckBox(tr(L, "cfg_start_min"), gb_win)
         self.start_min_chk.setChecked(c.start_minimized)
         self.save_pos_chk = QCheckBox(tr(L, "cfg_save_pos"), gb_win)
@@ -975,10 +1125,9 @@ class ConfigPanel(QWidget):
         gl.addWidget(self.compact_chk, 0, 0)
         gl.addWidget(self.toast_chk, 0, 1)
         gl.addWidget(self.topmost_def_chk, 1, 0)
-        gl.addWidget(self.files_chk_def, 1, 1)
-        gl.addWidget(self.start_min_chk, 2, 0)
-        gl.addWidget(self.save_pos_chk, 2, 1)
-        gl.addWidget(self.save_sz_chk, 3, 0)
+        gl.addWidget(self.start_min_chk, 1, 1)
+        gl.addWidget(self.save_pos_chk, 2, 0)
+        gl.addWidget(self.save_sz_chk, 2, 1)
 
         self._unit_map: list[tuple[SizeUnitMode, str]] = [
             ("auto", "Auto"),
@@ -993,7 +1142,7 @@ class ConfigPanel(QWidget):
         u_row = QHBoxLayout()
         u_row.addWidget(QLabel(tr(L, "cfg_size_unit"), gb_win))
         u_row.addWidget(self.unit_cb, 1)
-        gl.addLayout(u_row, 3, 1)
+        gl.addLayout(u_row, 3, 0, 1, 2)
         lay.addWidget(gb_win)
 
         gb_pb = QGroupBox(tr(L, "cfg_pb_colors"), w)
@@ -1351,7 +1500,7 @@ class ConfigPanel(QWidget):
         c.start_compact = self.compact_chk.isChecked()
         c.show_finish_toast = self.toast_chk.isChecked()
         c.always_on_top = self.topmost_def_chk.isChecked()
-        c.visual_verification_badges = self.files_chk_def.isChecked()
+        c.visual_verification_badges = True
         c.start_minimized = self.start_min_chk.isChecked()
         c.save_position = self.save_pos_chk.isChecked()
         c.save_size = self.save_sz_chk.isChecked()
@@ -1575,11 +1724,19 @@ class ConfigDialog(FramelessDialog):
 
 
 class AboutDialog(FramelessDialog):
-    def __init__(self, parent: QWidget | None, lang: str = "English", config: AppConfig | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None,
+        lang: str = "English",
+        config: AppConfig | None = None,
+        has_active_transfers_fn: Callable[[], bool] | None = None,
+    ) -> None:
         super().__init__(parent)
         cfg = config or AppConfig()
+        self._cfg = cfg
+        self._has_active_transfers_fn = has_active_transfers_fn
         lay, _, _ = self._init_frameless_shell(tr(lang, "about_title"), cfg, resizable=False, show_min_max=False)
-        self.resize(520, 440)
+        self.resize(540, 445)
 
         pm = load_qt_pixmap("assets/flashcopier_emblem.png", 68)
         if not pm.isNull():
@@ -1609,18 +1766,29 @@ class AboutDialog(FramelessDialog):
         lay.addWidget(card)
 
         foot = QHBoxLayout()
-        hp = QPushButton(tr(lang, "help_privacy"), self)
+        hp = QPushButton(tr(lang, "help_privacy").replace("&", "&&"), self)
         hp.clicked.connect(open_help_page)
         gh = QPushButton(tr(lang, "about_github"), self)
         gh.clicked.connect(lambda: webbrowser.open(APP_REPO_URL))
+        upd = QPushButton(tr(lang, "cfg_check_updates"), self)
+        upd.clicked.connect(self._on_check_updates)
         ok = QPushButton(tr(lang, "ok"), self)
         ok.setProperty("role", "primary")
         ok.clicked.connect(self.accept)
         foot.addWidget(hp)
         foot.addWidget(gh)
+        foot.addWidget(upd)
         foot.addStretch(1)
         foot.addWidget(ok)
         lay.addLayout(foot)
+
+    def _on_check_updates(self) -> None:
+        dlg = UpdateCheckDialog(
+            self,
+            self._cfg,
+            has_active_transfers_fn=self._has_active_transfers_fn,
+        )
+        dlg.exec()
 
 
 class _UpdaterSignals(QObject):
@@ -1664,7 +1832,8 @@ class UpdateCheckDialog(FramelessDialog):
         lay.addWidget(self._notes_lbl)
 
         self._pbar = QtProgressBar(config, self)
-        self._pbar.set_progress(0.0, 100.0)
+        self._pbar.set_colors(config)
+        self._pbar.set_percent(0.0)
         self._pbar.hide()
         lay.addWidget(self._pbar)
 
@@ -1737,7 +1906,7 @@ class UpdateCheckDialog(FramelessDialog):
 
         self._b_dl.setEnabled(False)
         self._status_lbl.setText(tr(L, "upd_downloading", name=self._info.asset_name or "installer.exe"))
-        self._pbar.set_progress(0.0, 100.0)
+        self._pbar.set_percent(0.0)
         self._pbar.show()
 
         url = self._info.asset_url
@@ -1760,7 +1929,7 @@ class UpdateCheckDialog(FramelessDialog):
 
     def _on_dl_progress(self, done: int, total: int) -> None:
         if total > 0:
-            self._pbar.set_progress(min(100.0, (done / total) * 100.0), 100.0)
+            self._pbar.set_percent(min(100.0, (done / total) * 100.0))
 
     def _on_dl_done(self, path_str: str, err: str) -> None:
         L = self.config_obj.language
@@ -1768,7 +1937,7 @@ class UpdateCheckDialog(FramelessDialog):
             self._b_dl.setEnabled(True)
             self._status_lbl.setText(tr(L, "upd_failed", error=err or "Download failed"))
             return
-        self._pbar.set_progress(100.0, 100.0)
+        self._pbar.set_percent(100.0)
         if self._has_active_transfers_fn is not None and self._has_active_transfers_fn():
             self._b_dl.setEnabled(True)
             show_themed_message(self, tr(L, "upd_title"), tr(L, "upd_active_transfer_warn"), self.config_obj)

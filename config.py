@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 APP_NAME = "FlashCopier"
-APP_VERSION = "1.1"
+APP_VERSION = "1.2"
 APP_PUBLISHER = "WagMak"
 APP_REPO_URL = "https://github.com/wagdimaktri/FlashCopier"
 APP_RELEASES_URL = "https://github.com/wagdimaktri/FlashCopier/releases"
@@ -48,7 +48,7 @@ CopyEndAction = Literal[
     "run_app",
 ]
 
-ThemeStyle = Literal["system_win", "win11", "macos26", "classic"]
+ThemeStyle = Literal["system_win", "win_copy", "win11", "macos26", "classic"]
 ThemeMode = Literal["light", "dark", "system"]
 MoveConfirmMode = Literal["never", "cross_drive", "always"]
 BadDiskAction = Literal["zero_fill", "skip"]
@@ -192,8 +192,8 @@ class AppConfig:
     size_unit: SizeUnitMode = "auto"
     theme_style: ThemeStyle = "system_win"
     theme_mode: ThemeMode = "system"
-    visual_verification_badges: bool = False
-    always_on_top: bool = True
+    visual_verification_badges: bool = True
+    always_on_top: bool = False
     play_finish_sound: bool = False
     start_compact: bool = True
     show_finish_toast: bool = True
@@ -379,7 +379,7 @@ class AppConfig:
             cfg.window_height = max(169, u.getint("window_height", cfg.window_height))
             cfg.size_unit = u.get("size_unit", cfg.size_unit)  # type: ignore[assignment]
             ts = u.get("theme_style", cfg.theme_style)
-            if ts in ("system_win", "classic", "win11", "macos26"):
+            if ts in ("system_win", "win_copy", "classic", "win11", "macos26"):
                 cfg.theme_style = ts  # type: ignore[assignment]
             tm = u.get("theme_mode", cfg.theme_mode)
             if tm in ("light", "dark", "system"):
@@ -556,6 +556,57 @@ def shade_hex_color(hex_col: str, factor: float) -> str:
 
 def _default_theme_palette(style: ThemeStyle, mode: ThemeMode) -> dict[str, str]:
     mode = resolve_theme_mode(mode)
+    if style == "win_copy":
+        # Windows Explorer Copy Mimic — authentic #06B025 green & clean native surfaces
+        if mode == "light":
+            return {
+                "bg": "#FFFFFF",
+                "panel": "#F3F3F3",
+                "card": "#F7F7F7",
+                "inset": "#FFFFFF",
+                "fg": "#1A1A1A",
+                "fg_muted": "#5F5F5F",
+                "btn_bg": "#FDFDFD",
+                "btn_fg": "#1A1A1A",
+                "btn_active": "#E5F1FB",
+                "border": "#DCDCDC",
+                "accent": "#06B025",
+                "accent_fg": "#FFFFFF",
+                "green": "#06B025",
+                "green_fg": "#FFFFFF",
+                "warn": "#D99B00",
+                "warn_fg": "#111111",
+                "danger": "#C42B1C",
+                "danger_fg": "#FFFFFF",
+                "select_bg": "#0067B8",
+                "select_fg": "#FFFFFF",
+                "ttk_theme": "clam",
+                "font_family": "Segoe UI",
+            }
+        return {
+            "bg": "#202020",
+            "panel": "#191919",
+            "card": "#272727",
+            "inset": "#181818",
+            "fg": "#F3F3F3",
+            "fg_muted": "#B0B0B0",
+            "btn_bg": "#2D2D2D",
+            "btn_fg": "#F3F3F3",
+            "btn_active": "#3A3A3A",
+            "border": "#383838",
+            "accent": "#06B025",
+            "accent_fg": "#FFFFFF",
+            "green": "#06B025",
+            "green_fg": "#FFFFFF",
+            "warn": "#E0A82E",
+            "warn_fg": "#111111",
+            "danger": "#F1707A",
+            "danger_fg": "#111111",
+            "select_bg": "#0067B8",
+            "select_fg": "#FFFFFF",
+            "ttk_theme": "clam",
+            "font_family": "Segoe UI",
+        }
     if style == "system_win":
         raw_accent = get_windows_accent_hex("#0067B8")
         if mode == "dark" and raw_accent.upper() in ("#0067B8", "#0078D4", "#0078D7"):

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections import deque
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QVBoxLayout, QWidget
 
@@ -168,6 +169,10 @@ def load_qt_icon(index: int | None) -> QIcon:
         p.setPen(_pen("#D9911A", 3.4))
         p.drawLine(11, 8, 11, 24)
         p.drawLine(21, 8, 21, 24)
+    elif index == 27:  # Replace (Windows blue circular arrow)
+        p.setPen(_pen("#0067B8", 2.6))
+        p.drawArc(6, 6, 20, 20, 30 * 16, 270 * 16)
+        p.drawPolyline([QPoint(21, 7), QPoint(26, 12), QPoint(20, 14)])
 
     p.end()
     pm.setDevicePixelRatio(2.0)
@@ -189,32 +194,60 @@ def load_qt_pixmap(rel_path: str, size: int | None = None) -> QPixmap:
     return pm
 
 
-def get_status_badge_qicon(status: str) -> QIcon:
+def get_status_badge_qicon(
+    status: str,
+    style: ThemeStyle = "system_win",
+    mode: ThemeMode = "light",
+    custom_accent: str = "",
+) -> QIcon:
+    """Lightweight theme-matched colored status dot (green/red/orange/accent circle, square in Classic 3D)."""
     st = status.lower()
-    key = ("badge", st)
+    rmode = resolve_theme_mode(mode)
+    key = ("badge_dot", st, style, rmode, custom_accent)
     if key in _QICON_CACHE:
         return _QICON_CACHE[key]
-    colors = {
-        "done": ("#227939", "✓"),
-        "error": ("#C83737", "✕"),
-        "cancelled": ("#C83737", "✕"),
-        "stopped": ("#C83737", "✕"),
-        "skipped": ("#B57614", "⊘"),
-        "copying": ("#0D8BC2", "↻"),
-        "pending": ("#5A6878", "○"),
-    }
-    bg_hex, sym = colors.get(st, colors["pending"])
-    pm = QPixmap(18, 18)
+    pal = get_theme_palette(style, rmode, custom_accent)
+    if st == "done":
+        col = pal["green"]
+    elif st in ("error", "cancelled", "stopped"):
+        col = pal["danger"]
+    elif st == "skipped":
+        col = pal["warn"]
+    elif st == "copying":
+        col = pal["accent"]
+    else:
+        col = pal["fg_muted"]
+
+    square = style == "classic"
+    pm = QPixmap(28, 28)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setBrush(QColor(bg_hex))
-    p.setPen(Qt.PenStyle.NoPen)
-    p.drawEllipse(1, 1, 16, 16)
-    p.setPen(QColor("#FFFFFF"))
-    p.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-    p.drawText(QRectF(1, 0, 16, 17), Qt.AlignmentFlag.AlignCenter, sym)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, not square)
+    c = QColor(col)
+    if st == "pending":
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(c, 2.4))
+        if square:
+            p.drawRect(8, 8, 12, 12)
+        else:
+            p.drawEllipse(8, 8, 12, 12)
+    else:
+        # Subtle halo ring + crisp solid dot
+        halo = QColor(c)
+        halo.setAlpha(55)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(halo)
+        if square:
+            p.drawRect(5, 5, 18, 18)
+        else:
+            p.drawEllipse(5, 5, 18, 18)
+        p.setBrush(c)
+        if square:
+            p.drawRect(8, 8, 12, 12)
+        else:
+            p.drawEllipse(8, 8, 12, 12)
     p.end()
+    pm.setDevicePixelRatio(2.0)
     ico = QIcon(pm)
     _QICON_CACHE[key] = ico
     return ico
@@ -229,12 +262,24 @@ class QtProgressBar(QWidget):
         self._value = 0.0
         self._max = 100.0
         self._extra_text = ""
+        self._paused = False
         self.setMinimumHeight(22)
         self.setMaximumHeight(24)
 
     def apply_config(self, config: AppConfig) -> None:
         self.config_obj = config
         self.update()
+
+    def set_paused(self, paused: bool) -> None:
+        if self._paused != bool(paused):
+            self._paused = bool(paused)
+            self.update()
+
+    def set_percent(self, pct: float) -> None:
+        self.set_progress(pct, 100.0, "")
+
+    def set_colors(self, config: AppConfig) -> None:
+        self.apply_config(config)
 
     def set_progress(self, value: float, maximum: float = 100.0, extra_text: str = "") -> None:
         self._max = max(1e-9, float(maximum))
@@ -279,6 +324,25 @@ class QtProgressBar(QWidget):
             p.fillRect(0, 0, 2, h, in_lo)
             p.fillRect(0, h - 2, w, 2, in_hi)
             p.fillRect(w - 2, 0, 2, h, in_hi)
+        elif style == "win_copy":
+            # Authentic flat Windows Explorer Copy progress bar (#06B025 green, amber when paused)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            trk_col = QColor("#E6E6E6" if rmode == "light" else "#353535")
+            bdr_col = QColor("#BCBCBC" if rmode == "light" else "#484848")
+            p.fillRect(0, 0, w, h, trk_col)
+            fill_w = int(round((w - 2) * ratio))
+            if fill_w >= 1:
+                if self._paused:
+                    p.fillRect(1, 1, fill_w, h - 2, QColor("#D99B00" if rmode == "light" else "#E0A82E"))
+                elif custom_cols and cfg is not None:
+                    grad = QLinearGradient(1, 0, 1 + fill_w, 0)
+                    grad.setColorAt(0.0, QColor(cfg.progress_fg_color1))
+                    grad.setColorAt(1.0, QColor(cfg.progress_fg_color2))
+                    p.fillRect(1, 1, fill_w, h - 2, grad)
+                else:
+                    p.fillRect(1, 1, fill_w, h - 2, QColor(pal["accent"]))
+            p.setPen(QPen(bdr_col, 1))
+            p.drawRect(0, 0, w - 1, h - 1)
         else:
             radius = 4.0 if style == "system_win" else (h - 2) / 2.0
             rect = QRectF(1, 1, w - 2, h - 2)
@@ -317,6 +381,10 @@ class QtProgressBar(QWidget):
 
             p.setPen(QPen(bdr_col, 1.0))
             p.drawPath(track_path)
+
+        if style == "win_copy" and not self._extra_text:
+            p.end()
+            return
 
         pct = int(round(ratio * 100))
         label = f"{pct}%" if not self._extra_text else f"{pct}% - {self._extra_text}"
@@ -498,3 +566,112 @@ class HoverMenuButton(QPushButton):
             _ACTIVE_FLOAT_MENU.close_now()
         _ACTIVE_FLOAT_MENU = FloatingHoverMenu(self, self._hover_items, self._config_ref)
         _ACTIVE_FLOAT_MENU.show()
+
+
+class WinCopySpeedGraphWidget(QWidget):
+    """Authentic Windows Explorer Copy live throughput area chart (green default, amber on pause)."""
+
+    def __init__(self, config: AppConfig | None = None, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.config_obj = config
+        self._samples: deque[float] = deque([0.0] * 40, maxlen=40)
+        self._paused = False
+        self._speed_text = "0 KB/Sec"
+        self.setMinimumHeight(86)
+        self.setMaximumHeight(96)
+
+    def apply_config(self, config: AppConfig) -> None:
+        self.config_obj = config
+        self.update()
+
+    def push_sample(self, speed_bps: float, speed_text: str, paused: bool = False) -> None:
+        self._paused = bool(paused)
+        self._speed_text = speed_text
+        if not self._paused:
+            self._samples.append(max(0.0, float(speed_bps)))
+        self.update()
+
+    def paintEvent(self, _event: object) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        if w < 20 or h < 20:
+            p.end()
+            return
+
+        cfg = self.config_obj
+        mode = cfg.theme_mode if cfg else "light"
+        custom_acc = cfg.custom_accent_color if cfg else ""
+        rmode = resolve_theme_mode(mode)
+        pal = get_theme_palette("win_copy", rmode, custom_acc)
+
+        bg_col = QColor("#FFFFFF" if rmode == "light" else "#181818")
+        bdr_col = QColor("#D0D0D0" if rmode == "light" else "#3C3C3C")
+        grid_col = QColor("#E5F3E8" if rmode == "light" else "#233627")
+        fg_col = QColor(pal["fg"])
+        muted_col = QColor(pal["fg_muted"])
+
+        custom_cols = cfg is not None and (
+            cfg.progress_fg_color1.upper() != "#FF0000" or cfg.progress_fg_color2.upper() != "#0000FF"
+        )
+        if self._paused:
+            line_col = QColor("#D99B00" if rmode == "light" else "#E0A82E")
+        elif custom_cols and cfg is not None:
+            line_col = QColor(cfg.progress_fg_color1)
+        else:
+            line_col = QColor(pal["accent"])
+
+        fill_col = QColor(line_col)
+        fill_col.setAlpha(48 if rmode == "light" else 64)
+
+        p.fillRect(0, 0, w, h, bg_col)
+
+        # Gridlines
+        p.setPen(QPen(grid_col, 1))
+        top_pad = 22
+        bot_pad = 6
+        chart_h = max(12, h - top_pad - bot_pad)
+        for i in range(1, 4):
+            gy = int(top_pad + chart_h * (i / 4.0))
+            p.drawLine(1, gy, w - 2, gy)
+        step_x = max(36, w // 10)
+        for gx in range(step_x, w - 2, step_x):
+            p.drawLine(gx, top_pad, gx, h - 2)
+
+        # Speed waveform
+        pts = list(self._samples)
+        peak = max(max(pts), 1024.0 * 1024.0) * 1.15
+        n = len(pts)
+        if n >= 2:
+            poly_pts: list[QPointF] = []
+            for idx, val in enumerate(pts):
+                px = 1.0 + (idx / (n - 1)) * (w - 2.0)
+                ratio = min(1.0, max(0.0, val / peak))
+                py = (h - bot_pad) - ratio * (chart_h - 4.0)
+                poly_pts.append(QPointF(px, py))
+
+            area_path = QPainterPath()
+            area_path.moveTo(poly_pts[0].x(), float(h - bot_pad))
+            for pt in poly_pts:
+                area_path.lineTo(pt)
+            area_path.lineTo(poly_pts[-1].x(), float(h - bot_pad))
+            area_path.closeSubpath()
+            p.fillPath(area_path, fill_col)
+
+            line_path = QPainterPath()
+            line_path.moveTo(poly_pts[0])
+            for pt in poly_pts[1:]:
+                line_path.lineTo(pt)
+            p.setPen(QPen(line_col, 1.8))
+            p.drawPath(line_path)
+
+        # Header speed label inside chart top-left
+        p.setFont(QFont("Segoe UI", 9, QFont.Weight.DemiBold))
+        p.setPen(fg_col)
+        p.drawText(QRectF(8, 3, w - 16, 18), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._speed_text)
+
+        # Crisp 1px border
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        p.setPen(QPen(bdr_col, 1))
+        p.drawRect(0, 0, w - 1, h - 1)
+        p.end()

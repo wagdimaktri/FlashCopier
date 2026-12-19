@@ -19,6 +19,7 @@ ID_SHOW_HOST = 1007
 ID_EXIT = 1008
 ID_HELP = 1009
 ID_CANCEL_ALL = 1010
+ID_FTP_COPY = 1011
 ID_TASK_BASE = 2000
 
 WM_TRAYICON = 0x0400 + 20
@@ -150,6 +151,7 @@ class Win32TrayIcon:
 
             win32gui.AppendMenu(hmenu, win32con.MF_STRING, ID_NEW_COPY, tr(L, "new_copy"))
             win32gui.AppendMenu(hmenu, win32con.MF_STRING, ID_NEW_MOVE, tr(L, "new_move"))
+            win32gui.AppendMenu(hmenu, win32con.MF_STRING, ID_FTP_COPY, tr(L, "ftp_copy"))
             win32gui.AppendMenu(hmenu, win32con.MF_SEPARATOR, 0, "")
             win32gui.AppendMenu(hmenu, win32con.MF_STRING, ID_CONFIG, f"{tr(L, 'config')}...")
             win32gui.AppendMenu(hmenu, win32con.MF_STRING, ID_HELP, tr(L, "help_privacy"))
